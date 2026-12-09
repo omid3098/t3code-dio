@@ -3,13 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile } = require("node:child_process");
-const { once } = require("node:events");
+const { execFile, spawn } = require("node:child_process");
+const { EventEmitter, once } = require("node:events");
 const { createServer } = require("node:http");
 const { promisify } = require("node:util");
 const { source, instrumentFocus } = require("./runtime-fixture.cjs");
 
-test("headless Chromium collapses main work and read replies while preserving side-pane rows and approval actions", async (t) => {
+function chromeExecutable() {
   const chromeRoot = process.env.ProgramW6432 || process.env.ProgramFiles;
   const edgeRoot = process.env["ProgramFiles(x86)"];
   const chrome = [process.env.CHROME_PATH,
@@ -18,6 +18,14 @@ test("headless Chromium collapses main work and read replies while preserving si
     "/usr/bin/chromium", "/usr/bin/google-chrome",
   ].find((file) => file && fs.existsSync(file));
   assert.ok(chrome, "Install Chromium or set CHROME_PATH for the layout regression");
+  return chrome;
+}
+
+const headlessArgs = ["--headless=new", "--no-sandbox", "--disable-gpu",
+  "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking"];
+
+test("headless Chromium collapses main work and read replies while preserving side-pane rows and approval actions", async (t) => {
+  const chrome = chromeExecutable();
   const task = fs.mkdtempSync(path.join(os.tmpdir(), "t3focus-timeline-"));
   const work = ["work", "work-live", "work-toggle", "thinking", "turn-fold",
     "attempt-fold", "context-compaction", "viewed-images", "worktree-setup"];
@@ -303,12 +311,181 @@ test("headless Chromium collapses main work and read replies while preserving si
   t.after(() => server.close());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const { stdout, stderr } = await promisify(execFile)(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu",
-    "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-    "--disable-background-networking",
+  const { stdout, stderr } = await promisify(execFile)(chrome, [...headlessArgs,
     `--user-data-dir=${path.join(task, "profile")}`, "--virtual-time-budget=3000",
     "--dump-dom", `http://127.0.0.1:${server.address().port}/local/layout-fixture`,
   ], { encoding: "utf8", windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
   const verdict = stdout.match(/<pre id="result">([^<]*)<\/pre>/)?.[1];
   assert.equal(verdict, "PASS", verdict || stderr);
 });
+
+test("headless Chromium reads the committed React thread through the isolated-world bridge on a reused timeline", { timeout: 20000 }, async (t) => {
+  const chrome = chromeExecutable();
+  const task = fs.mkdtempSync(path.join(os.tmpdir(), "t3focus-timeline-"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../../browser/manifest.json"), "utf8"));
+  const html = `<!doctype html><meta charset="utf-8">
+    <aside><div data-sidebar-row="local:a" aria-current="page">Shared title</div>
+    <div data-sidebar-row="local:b">Shared title</div></aside>
+    <main data-chat-column><header data-chat-header><div><nav aria-label="Thread breadcrumb">
+      <h2>Shared title</h2></nav></div></header>
+    <div class="messages-timeline-scroll"></div></main>
+    <script>window.verifySwitch = ${verifyReusedTimeline.toString()};</script>`;
+  const server = createServer((request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const browser = spawn(chrome, [...headlessArgs, `--user-data-dir=${path.join(task, "profile")}`,
+    "--remote-debugging-pipe", "about:blank",
+  ], { windowsHide: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const closed = new Promise((resolve) => browser.once("close", resolve));
+  t.after(async () => {
+    browser.kill();
+    await closed;
+  });
+  const events = new EventEmitter();
+  const send = connect(browser, ({ method, params }) => events.emit(method, params));
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const cdp = (method, params) => send(method, params, sessionId);
+  const evaluate = async (expression, contextId) => {
+    const response = await cdp("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true });
+    assert.ok(!response.exceptionDetails, response.exceptionDetails?.exception?.description);
+    return response.result.value;
+  };
+
+  let isolatedContext;
+  events.on("Runtime.executionContextCreated", ({ context }) => {
+    if (context.name === "Dio Mode fixture") isolatedContext = context.id;
+  });
+  await cdp("Runtime.enable");
+  await cdp("Page.enable");
+  for (const { world, js } of manifest.content_scripts) {
+    const isolated = world === "ISOLATED";
+    // DevTools creates the same window/DOM separation. Only the extension ID is needed to enable the bridge.
+    const runtimeId = isolated ? 'globalThis.chrome = { runtime: { id: "fixture" } };\n' : "";
+    await cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: runtimeId + js.map((file) => source(path.basename(file))).join("\n"),
+      ...(isolated && { worldName: "Dio Mode fixture" }),
+    });
+  }
+  const loaded = once(events, "Page.loadEventFired");
+  const navigation = await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/local/a` });
+  assert.equal(navigation.errorText, undefined);
+  await loaded;
+  assert.ok(isolatedContext, "Dio Mode must have its own script world");
+  assert.equal(await evaluate("typeof T3FocusCore"), "undefined");
+  const result = await evaluate("verifySwitch()");
+  assert.equal(await evaluate('typeof T3FocusTimelineKey', isolatedContext), "undefined");
+  assert.equal(await evaluate('Object.keys(document.querySelector(".messages-timeline-scroll")).includes("__reactFiber$fixture")', isolatedContext), false);
+  assert.deepEqual(result, {
+    sameScroller: true,
+    threadIdAttributes: 0,
+    whileAStillRenders: 0,
+    bCount: 1,
+    markedB: ["id:b1"],
+    returnedACount: 2,
+    markedA: ["id:a1", "id:late-a"],
+  });
+});
+
+async function verifyReusedTimeline() {
+  const scroller = document.querySelector(".messages-timeline-scroll");
+  const root = { current: null };
+  function timeline(id) {
+    const hostRoot = { stateNode: root };
+    hostRoot.child = { return: hostRoot, memoizedProps: { displayThreadKey: "local:" + id } };
+    return hostRoot;
+  }
+  const a = timeline("a");
+  const b = timeline("b");
+  a.child.alternate = b.child;
+  b.child.alternate = a.child;
+  // React can leave the host node pointing at the old fiber when the other tree commits.
+  scroller.__reactFiber$fixture = { return: a.child };
+  const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const unread = () => {
+    const pill = document.querySelector('[data-t3focus-control="unread-pill"]');
+    return pill?.hidden ? 0 : Number(pill?.textContent);
+  };
+  const markAll = async (id) => {
+    document.querySelector('[data-t3focus-control="mark-all-read"]').click();
+    await settle();
+    return JSON.parse(localStorage.getItem("t3f:read:local/" + id))?.readThrough?.messageKeys || [];
+  };
+  const route = id => {
+    history.pushState(null, "", "/local/" + id);
+    document.querySelector("[data-sidebar-row][aria-current]").removeAttribute("aria-current");
+    document.querySelector(`[data-sidebar-row="local:${id}"]`).setAttribute("aria-current", "page");
+  };
+  const render = (tree, reply) => {
+    root.current = tree;
+    scroller.innerHTML = `<div class="messages-timeline-row-frame"><div data-timeline-root>
+      <div data-timeline-row-kind="message" data-message-role="assistant" data-message-id="${reply}">
+        <div data-thread-find-text="true">Reply ${reply}</div>
+      </div></div></div>`;
+    return settle();
+  };
+
+  await render(a, "a1");
+  if (unread() !== 1) throw new Error("A must begin with one unread reply");
+  route("b");
+  await render(a, "late-a");
+  const whileAStillRenders = unread();
+  await routeBackToA();
+  route("b");
+  await render(b, "b1");
+  const bCount = unread();
+  const markedB = await markAll("b");
+  await routeBackToA();
+  return {
+    sameScroller: scroller === document.querySelector(".messages-timeline-scroll"),
+    threadIdAttributes: document.querySelectorAll("[data-thread-id], [data-t3-thread-id]").length,
+    whileAStillRenders,
+    bCount,
+    markedB,
+    returnedACount: unread(),
+    markedA: await markAll("a"),
+  };
+
+  async function routeBackToA() {
+    route("a");
+    await render(a, "late-a");
+  }
+}
+
+function connect(browser, onEvent) {
+  let nextId = 0;
+  let pending = "";
+  const commands = new Map();
+  browser.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+    pending += chunk;
+    let end;
+    while ((end = pending.indexOf("\0")) !== -1) {
+      const message = JSON.parse(pending.slice(0, end));
+      pending = pending.slice(end + 1);
+      const command = commands.get(message.id);
+      if (command) {
+        commands.delete(message.id);
+        if (message.error) command.reject(new Error(message.error.message));
+        else command.resolve(message.result);
+      } else {
+        onEvent(message);
+      }
+    }
+  });
+  const fail = (error) => {
+    for (const { reject } of commands.values()) reject(error);
+    commands.clear();
+  };
+  browser.on("error", fail);
+  browser.on("exit", (code) => fail(new Error("Chromium exited: " + code)));
+  browser.stdio[3].on("error", fail);
+  return (method, params, sessionId) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    commands.set(id, { resolve, reject });
+    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+  });
+}
