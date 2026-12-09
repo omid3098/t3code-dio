@@ -3,9 +3,11 @@ param(
     [string]$T3Exe,
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'T3CodeDio'),
     [switch]$NoTypography,
-    [switch]$NoFocus,
+    [Alias('NoDioMode')][switch]$NoFocus,
     [switch]$NoAutoSync,
     [switch]$SkipLegacyMigration,
+    [switch]$SkipDesktopConfig,
+    [string]$DesktopSettingsPath,
     [ValidatePattern('^[^\\/*?\[\]]+$')][string]$TaskName = 'T3CodeDio',
     [ValidatePattern('^[^\\/*?\[\]]+$')][string]$LegacyTaskName = 'T3CodePersianTypography'
 )
@@ -15,7 +17,7 @@ if ($NoTypography -and $NoFocus) { throw 'Enable Persian typography or Dio Mode.
 if ($TaskName -eq $LegacyTaskName) { throw 'Use different names for the Dio and legacy scheduled tasks.' }
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-. (Join-Path $PSScriptRoot 'watch.ps1') -T3Exe $T3Exe -StateRoot $StateRoot -RepoRoot $RepoRoot
+. (Join-Path $PSScriptRoot 'watch.ps1') -T3Exe $T3Exe -StateRoot $StateRoot -RepoRoot $RepoRoot -DesktopSettingsPath $DesktopSettingsPath
 $T3Exe = Find-DioT3Exe $T3Exe
 $StateRoot = Resolve-DioPath $StateRoot
 Assert-DioStateOutsideInstall $StateRoot $T3Exe
@@ -63,7 +65,7 @@ function Disable-LegacyWatcher {
             $file = Get-DioArgument $action.Arguments 'File'
             if ($file -match '[\\/]t3code-persian-typography[\\/]watch\.ps1$') { $legacyFiles += $file }
         }
-        Write-Host "Legacy auto-patching disabled. Backup saved to '$backup'."
+        Write-Host "Turned off the old Persian typography task (backup: '$backup')."
     }
     foreach ($process in Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'") {
         $file = Get-DioArgument $process.CommandLine 'File'
@@ -79,7 +81,7 @@ function Register-DioWatcher {
     $arguments = Join-DioArguments @(
         '--headless', 'powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive',
         '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $watch,
-        '-T3Exe', $T3Exe, '-StateRoot', $StateRoot, '-RepoRoot', $RepoRoot
+        '-T3Exe', $T3Exe, '-StateRoot', $StateRoot, '-RepoRoot', $RepoRoot, '-DesktopSettingsPath', $DesktopSettingsPath
     )
     $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $arguments -WorkingDirectory $RepoRoot
     # A separate repeating trigger also covers watcher exits that report success.
@@ -124,12 +126,26 @@ try {
     }
     $record = Join-Path $StateRoot 'install.json'
     $null = Read-DioOwnedJson $record
+    $node = Get-DioNode $T3Exe
+    $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath $env:T3CODE_HOME -ResolveOnly:$SkipDesktopConfig
+    $DesktopSettingsPath = $desktop.desktopSettingsPath
+    if (!$SkipDesktopConfig) {
+        if ($desktop.status -eq 'foreign') {
+            throw "Another custom frontend is configured ($($desktop.other)). Pass -SkipDesktopConfig to build Dio without activating it."
+        }
+        if ($desktop.status -eq 'already-active') {
+            if (Get-DioDesktopProcess) {
+                Write-Host "T3 Code's window will reload once. Running threads keep working."
+            }
+        } else {
+            Assert-DioDesktopClosed 'activate'
+        }
+    }
     if (!$SkipLegacyMigration) {
         $task = Get-DioTask $LegacyTaskName
         if ($task) { Assert-LegacyBackup }
     }
 
-    $node = Get-DioNode $T3Exe
     $null = Invoke-DioBuilder $node $RepoRoot @('recover', '--state-dir', $StateRoot)
     $arguments = @('build', '--t3-exe', $T3Exe, '--state-dir', $StateRoot, '--repo-root', $RepoRoot, '--persist-config')
     if ($NoTypography) { $arguments += '--no-typography' }
@@ -142,11 +158,17 @@ try {
         $sourceArguments = @(Get-DioSourceArguments $node $RepoRoot $T3Exe $StateRoot $legacyDir)
         $arguments += $sourceArguments
     }
+    Write-Host 'Building Dio...'
     $build = Invoke-DioBuilder $node $RepoRoot $arguments
     if (!$build.frontendDir -or (Resolve-DioPath $build.frontendDir) -ne $FrontendDir -or
         !(Test-Path -LiteralPath (Join-Path $FrontendDir 'index.html') -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $FrontendDir '.t3dio-build.json') -PathType Leaf)) {
         throw "The frontend build is incomplete at '$FrontendDir'."
+    }
+
+    if (!$SkipDesktopConfig) {
+        $activated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'activate' $DesktopSettingsPath -RequireDesktopClosed
+        if ($activated.status -notin @('activated', 'already-active')) { throw 'Could not turn on Dio in T3 Code.' }
     }
 
     if (!$SkipLegacyMigration) {
@@ -169,13 +191,21 @@ try {
         legacyTaskName = $LegacyTaskName
         legacyRoot = $(if (!$SkipLegacyMigration) { $legacyDir })
         autoSync = !$NoAutoSync
+        desktopSettingsPath = $DesktopSettingsPath
+        desktopConfigSkipped = [bool]$SkipDesktopConfig
+        t3Home = $desktop.t3Home
         installedAt = [DateTime]::UtcNow.ToString('o')
     } | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
 } finally {
     if ($locked) { $buildLock.ReleaseMutex() }
     $buildLock.Dispose()
 }
 
-Write-Host 'In T3 Code Desktop, open View > Use Custom Frontend...'
-Write-Host "Paste '$FrontendDir' and choose Trust and Use."
-Write-Host 'To switch back, open View > Restore Bundled Frontend.'
+if ($SkipDesktopConfig) {
+    Write-Host 'Dio is built. Quit T3 Code and run install.ps1 without -SkipDesktopConfig to turn it on.'
+} else {
+    Write-Host 'Dio is on. Open T3 Code to use it.'
+}

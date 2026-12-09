@@ -16,22 +16,24 @@ A sample conversation in T3 Code's real styles.
 
 ## Install on Windows
 
-Use a version of T3 Code Desktop that has **View > Use Custom Frontend...**. The build was checked with T3 Code Nightly `0.1.16-nightly.20261208.5941`.
+Use a version of T3 Code Desktop that supports custom frontends. The build was checked with T3 Code Nightly `0.1.16-nightly.20261208.5941`.
 
-1. Open PowerShell in this repository and run the installer.
+1. Quit T3 Code Desktop. T3 Code reads the setting at startup and can overwrite it while open. The installer leaves quitting up to you.
+2. Open PowerShell in this repository and run the installer. This trusts Dio's local files, just like choosing **Trust and Use**.
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\windows\install.ps1
    ```
 
-2. In T3 Code Desktop, open **View > Use Custom Frontend...** and select `%LOCALAPPDATA%\T3CodeDio\frontend`. Choose **Trust and Use**.
-3. Open a thread and look for **Dio Mode** in the header.
+3. Reopen T3 Code, open a thread and look for **Dio Mode** in the header.
 
-Keep the checkout available for the Windows watcher. The installer enables automatic rebuilds when T3 Code updates. Use `-NoAutoSync` for a one-time build.
+Keep this folder in place so the Windows watcher can rebuild Dio when T3 Code updates. Use `-NoAutoSync` for a one-time build or `-SkipDesktopConfig` to build without turning Dio on.
 
-t3code-dio replaces the deprecated `t3code-persian-typography` and `t3code-focus-extension` projects. The Windows installer automatically migrates from the old `T3CodePersianTypography` archive-patching watcher by retiring it and saving its configuration.
+t3code-dio replaces the deprecated `t3code-persian-typography` and `t3code-focus-extension` projects. The Windows installer turns off the old Persian typography task that edited T3 Code's files and saves a backup of the task.
 
-Updating an active Custom Frontend reloads the desktop renderer and keeps T3 Code's background service running.
+When an update rebuilds an active frontend, the T3 Code window reloads once. Running threads keep working.
+
+On platforms where T3 Code shows a **View** menu, **View > Use Custom Frontend…** turns on a built frontend and **View > Restore Bundled Frontend** switches back.
 
 ## Build manually
 
@@ -43,7 +45,7 @@ node tools/build-frontend.mjs build `
   --state-dir "$env:LOCALAPPDATA\T3CodeDio"
 ```
 
-For another installation location, pass its archive with `--asar` or its desktop executable with `--t3-exe`. Select the generated `frontend` directory in T3 Code Desktop.
+For another installation location, pass its archive with `--asar` or its desktop executable with `--t3-exe`. On Windows, follow the install steps above to turn Dio on.
 
 ## Install the browser extension
 
@@ -57,7 +59,9 @@ The extension includes Dio Mode and its Persian interface font. Full Persian mes
 
 ## Check or uninstall
 
-Run `powershell -ExecutionPolicy Bypass -File .\windows\doctor.ps1` to check the source archive, built frontend, watcher and desktop activation. To uninstall, choose **View > Restore Bundled Frontend** in T3 Code and run `powershell -ExecutionPolicy Bypass -File .\windows\uninstall.ps1`. The uninstaller keeps logs and migration backups by default.
+Run `powershell -ExecutionPolicy Bypass -File .\windows\doctor.ps1` to check the source archive, built frontend, watcher and desktop activation.
+
+To uninstall, quit T3 Code Desktop and run `powershell -ExecutionPolicy Bypass -File .\windows\uninstall.ps1`. Reopen T3 Code to use its built-in screens. The uninstaller keeps logs and backups by default. Add `-Purge` to remove them too.
 
 ## How it works
 

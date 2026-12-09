@@ -3,6 +3,8 @@ param(
     [string]$T3Exe,
     [string]$StateRoot,
     [string]$RepoRoot,
+    [string]$DesktopSettingsPath,
+    [ValidateSet('activate', 'deactivate')][string]$CheckDesktopClosed,
     [ValidateRange(1, 86400)][int]$PollIntervalSeconds = 15,
     [switch]$Once,
     [switch]$Force
@@ -110,12 +112,38 @@ function Invoke-DioBuilder([hashtable]$Node, [string]$Root, [string[]]$Arguments
 
     $result = Invoke-DioHidden @Node -Arguments (@($builder) + $Arguments)
     if ($result.ExitCode -ne 0) {
+        if ($Arguments[0] -eq 'desktop-config' -and !$result.Error -and $result.Output) {
+            $failure = ConvertFrom-Json -InputObject $result.Output -ErrorAction SilentlyContinue
+            if ($failure.error) { throw $failure.error }
+        }
         $reason = ($result.Error.Trim(), $result.Output.Trim() | Where-Object { $_ }) -join ' '
         throw "Frontend $($Arguments[0]) failed (exit $($result.ExitCode)). $reason"
     }
     $json = ConvertFrom-Json -InputObject $result.Output
     if ($json.ok -ne $true) { throw "Frontend $($Arguments[0]) failed. $($result.Output.Trim())" }
     return $json
+}
+
+function Invoke-DioDesktopConfig($Node, [string]$Repo, [string]$State, [string]$Action, [string]$SettingsPath,
+    [string]$T3Home, [switch]$ResolveOnly, [switch]$RequireDesktopClosed) {
+    $arguments = @('desktop-config', '--action', $Action, '--state-dir', $State, '--json')
+    if ($SettingsPath) { $arguments += @('--desktop-settings', (Resolve-DioPath $SettingsPath)) }
+    if ($T3Home -and $T3Home.Trim()) { $arguments += @('--t3-home', (Resolve-DioPath $T3Home.Trim())) }
+    if ($ResolveOnly) { $arguments += '--resolve-only' }
+    if ($RequireDesktopClosed) { $arguments += '--require-desktop-closed' }
+    return Invoke-DioBuilder $Node $Repo $arguments
+}
+
+function Get-DioDesktopProcess {
+    return Get-CimInstance Win32_Process -Filter "Name = 'T3 Code (Nightly).exe' OR Name = 'T3 Code.exe'"
+}
+
+function Assert-DioDesktopClosed([string]$Action) {
+    if (!(Get-DioDesktopProcess)) { return }
+    if ($Action -eq 'deactivate') {
+        throw 'T3 Code Desktop is running with Dio selected. Quit T3 Code first, then run uninstall.ps1 again.'
+    }
+    throw 'T3 Code Desktop is running. Quit T3 Code first, then run install.ps1 again so Windows saves the custom frontend setting safely. (Pass -SkipDesktopConfig to build files without activating.)'
 }
 
 function New-DioMutex([string]$Root, [string]$Purpose) {
@@ -218,6 +246,13 @@ function Assert-DioStateOutsideInstall([string]$Root, [string]$Exe) {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $ErrorActionPreference = 'Stop'
+if ($CheckDesktopClosed) {
+    try { Assert-DioDesktopClosed $CheckDesktopClosed } catch {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+    exit 0
+}
 $instance = $null
 $buildLock = $null
 $ownsInstance = $false
@@ -297,15 +332,6 @@ function Get-DioRuntimeStamp([string]$Runtime) {
     return ($files | ForEach-Object {
         "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)|$($_.CreationTimeUtc.Ticks)"
     }) -join [Environment]::NewLine
-}
-
-function Test-DioActiveFrontend([string]$Exe, [string]$Frontend) {
-    $name = [IO.Path]::GetFileNameWithoutExtension($Exe)
-    if (!(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { return $false }
-    $settings = Join-Path $env:USERPROFILE '.t3\userdata\desktop-settings.json'
-    if (!(Test-Path -LiteralPath $settings -PathType Leaf)) { return $false }
-    $directory = (Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).customFrontend.directory
-    return $directory -and (Resolve-DioPath $directory) -eq $Frontend
 }
 
 try {
@@ -388,7 +414,11 @@ try {
                         $sourceArguments = @(Get-DioSourceArguments $node $RepoRoot $T3Exe $StateRoot $legacyDir)
                         $sourceStamp = $archiveStamp
                     }
-                    $canDefer = !$Force -and (!$builtStamp -or $builtStamp -eq $archiveStamp) -and (Test-DioActiveFrontend $T3Exe $frontend)
+                    $canDefer = $false
+                    if (!$Force -and (!$builtStamp -or $builtStamp -eq $archiveStamp) -and (Get-DioDesktopProcess)) {
+                        $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath
+                        $canDefer = $desktop.status -eq 'already-active'
+                    }
                     if (!$deferred -or !$canDefer -or $incomplete -or $stamp -ne $lastStamp) {
                         $arguments = @('build', '--t3-exe', $T3Exe, '--state-dir', $StateRoot, '--repo-root', $RepoRoot)
                         if ($canDefer) { $arguments += '--defer-runtime' }

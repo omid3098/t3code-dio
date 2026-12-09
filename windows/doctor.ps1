@@ -2,6 +2,7 @@
 param(
     [string]$T3Exe,
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'T3CodeDio'),
+    [string]$DesktopSettingsPath,
     [ValidatePattern('^[^\\/*?\[\]]+$')][string]$TaskName = 'T3CodeDio',
     [ValidatePattern('^[^\\/*?\[\]]+$')][string]$LegacyTaskName = 'T3CodePersianTypography',
     [switch]$Json
@@ -9,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-. (Join-Path $PSScriptRoot 'watch.ps1') -T3Exe $T3Exe -StateRoot $StateRoot -RepoRoot $RepoRoot
+. (Join-Path $PSScriptRoot 'watch.ps1') -T3Exe $T3Exe -StateRoot $StateRoot -RepoRoot $RepoRoot -DesktopSettingsPath $DesktopSettingsPath
 $StateRoot = Resolve-DioPath $StateRoot
 $FrontendDir = Join-Path $StateRoot 'frontend'
 $checks = [Collections.Generic.List[object]]::new()
@@ -23,6 +24,7 @@ $inspect = $null
 $version = $null
 try {
     $install = Read-DioOwnedJson (Join-Path $StateRoot 'install.json')
+    if (!$install) { Add-DioCheck 'Install record' 'info' 'Not installed yet.' }
 } catch {
     Add-DioCheck 'Install record' 'fail' $_.Exception.Message
 }
@@ -77,8 +79,7 @@ if (!$task -and $install.autoSync -eq $false) {
 } elseif ($task.State -eq 'Running') {
     Add-DioCheck 'Auto-sync watcher' 'ok' "$TaskName is running."
 } else {
-    $state = if ($task) { [string]$task.State } else { 'missing' }
-    Add-DioCheck 'Auto-sync watcher' 'fail' "$TaskName is $state."
+    Add-DioCheck 'Auto-sync watcher' 'fail' "Auto-sync watcher isn't running. Run install.ps1 again."
 }
 $legacy = Get-DioTask $LegacyTaskName
 if (!$legacy -or $legacy.State -eq 'Disabled') {
@@ -88,17 +89,31 @@ if (!$legacy -or $legacy.State -eq 'Disabled') {
 }
 
 try {
-    $settingsFile = Join-Path $env:USERPROFILE '.t3\userdata\desktop-settings.json'
-    $activeDir = if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
-        (Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json).customFrontend.directory
-    }
-    if ($activeDir -and (Resolve-DioPath $activeDir) -eq $FrontendDir) {
-        Add-DioCheck 'Desktop activation' 'ok' $FrontendDir
+    $desktop = Invoke-DioDesktopConfig (Get-DioNode $T3Exe) $RepoRoot $StateRoot 'status' $DesktopSettingsPath
+    $settingsFile = $desktop.desktopSettingsPath
+    if ($desktop.selected -and !$desktop.frontendValid) {
+        Add-DioCheck 'Desktop activation' 'fail' "Dio is selected, but its frontend is missing or invalid at '$FrontendDir'."
+    } elseif ($desktop.status -eq 'already-active') {
+        $running = @(Get-DioDesktopProcess | Sort-Object CreationDate)
+        if (!$running.Count) {
+            Add-DioCheck 'Desktop activation' 'ok' "Configured for next T3 Code launch ($settingsFile)."
+        } elseif ($running[0].CreationDate -and
+            ([DateTimeOffset]$running[0].CreationDate -gt [DateTimeOffset]$desktop.lastWriteTimeUtc)) {
+            Add-DioCheck 'Desktop activation' 'ok' "Configured and loaded by T3 Code ($settingsFile)."
+        } else {
+            Add-DioCheck 'Desktop activation' 'info' "Restart T3 Code to apply '$settingsFile' (or already active if T3 only saved window bounds)."
+        }
+    } elseif ($desktop.selected) {
+        Add-DioCheck 'Desktop activation' 'info' "Quit T3 Code and run install.ps1 to update the frontend path in '$settingsFile'."
+    } elseif ($desktop.status -eq 'foreign') {
+        Add-DioCheck 'Desktop activation' 'info' "Another custom frontend is configured ($($desktop.other))."
+    } elseif ($install.desktopConfigSkipped -eq $true) {
+        Add-DioCheck 'Desktop activation' 'info' 'Off (-SkipDesktopConfig). Quit T3 Code and run install.ps1 to turn Dio on.'
     } else {
-        Add-DioCheck 'Desktop activation' 'info' "Pending. In View > Use Custom Frontend..., select '$FrontendDir'."
+        Add-DioCheck 'Desktop activation' 'info' 'Off. Quit T3 Code and run install.ps1 to turn Dio on.'
     }
 } catch {
-    Add-DioCheck 'Desktop activation' 'info' "Could not read the desktop selection. $($_.Exception.Message)"
+    Add-DioCheck 'Desktop activation' 'fail' $_.Exception.Message
 }
 
 $ok = @($checks | Where-Object status -eq 'fail').Count -eq 0

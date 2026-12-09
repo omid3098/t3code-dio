@@ -7,7 +7,7 @@ import path from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { build, inspect, recover } from "../../tools/build-frontend.mjs"
+import { build, inspect, main, recover } from "../../tools/build-frontend.mjs"
 import { archiveFixture, installedAsar, original, temp } from "./asar-extract.test.mjs"
 
 const exec = promisify(execFile)
@@ -48,6 +48,191 @@ async function run(args) {
   assert.equal(stdout.trim().split(/\r?\n/).length, 1)
   return JSON.parse(stdout)
 }
+
+function desktopArgs(f, action, settings) {
+  const args = ["desktop-config", "--action", action, "--state-dir", f.stateDir, "--json"]
+  return settings ? args.concat("--desktop-settings", settings) : args
+}
+
+test("desktop-config creates settings with the frontend's exact native casing and does not rewrite an active selection", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const settings = path.join(f.dir, "Profile", "userdata", "desktop-settings.json")
+  const mixed = process.platform === "win32" ? { ...f, stateDir: path.join(f.dir, "sTaTe") } : f
+  const expected = { customFrontend: { directory: fs.realpathSync.native(f.frontend) } }
+  const install = await run(desktopArgs(mixed, "activate", settings))
+  assert.equal(install.status, "activated")
+  assert.equal(install.changed, true)
+  assert.equal(read(settings), JSON.stringify(expected, null, 2) + "\n")
+  assert.equal(JSON.parse(read(settings)).customFrontend.directory, fs.realpathSync(f.frontend))
+  const after = fs.statSync(settings).mtimeMs
+  const repeat = await run(desktopArgs(f, "activate", settings))
+  assert.equal(repeat.status, "already-active")
+  assert.equal(repeat.changed, false)
+  assert.equal(fs.statSync(settings).mtimeMs, after)
+  assert(!fs.existsSync(path.join(f.stateDir, "desktop-settings-backup")))
+  const status = await run(desktopArgs(f, "status", settings))
+  assert.equal(status.status, "already-active")
+  assert.equal(status.frontendValid, true)
+})
+
+test("desktop-config preserves nested Unicode settings, backs up exact BOM bytes and omits the deactivated key", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  const prefs = { label: "فارسی and English", bounds: { x: -204, width: 900, fullScreen: false },
+    extra: [null, true, { "کلید": ["سلام", 1.5, {}] }] }
+  const original = "\uFEFF" + JSON.stringify({ ...prefs, customFrontend: null }) + "\r\n"
+  fs.writeFileSync(settings, original)
+  assert.equal((await run(desktopArgs(f, "activate", settings))).status, "activated")
+  const active = read(settings)
+  assert(!active.startsWith("\uFEFF"))
+  assert.deepEqual(JSON.parse(active), { ...prefs, customFrontend: { directory: fs.realpathSync.native(f.frontend) } })
+  const backups = path.join(f.stateDir, "desktop-settings-backup")
+  assert.deepEqual(JSON.parse(read(path.join(backups, ".t3dio-owner.json"))), { product: "t3code-dio" })
+  const backupFiles = () => fs.readdirSync(backups).filter(name => /^desktop-settings-.+\.bak\.json$/.test(name))
+  assert.deepEqual(backupFiles().map(name => read(path.join(backups, name))), [original])
+  assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "deactivated")
+  assert.deepEqual(JSON.parse(read(settings)), prefs)
+  assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "already-inactive")
+  assert.deepEqual(new Set(backupFiles().map(name => read(path.join(backups, name)))), new Set([original, active]))
+})
+
+test("desktop-config resolves profile junctions and refuses a linked settings leaf", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const t3Home = path.join(f.dir, "profile")
+  const userdata = path.join(t3Home, "userdata")
+  const target = path.join(f.dir, "data")
+  fs.mkdirSync(t3Home)
+  fs.mkdirSync(target)
+  fs.symlinkSync(target, userdata, process.platform === "win32" ? "junction" : "dir")
+  const args = desktopArgs(f, "activate").concat("--t3-home", " " + t3Home + " ")
+  const settings = path.join(userdata, "desktop-settings.json")
+  assert.equal((await run(args)).desktopSettingsPath, settings)
+  assert.equal(read(settings), read(path.join(target, "desktop-settings.json")))
+
+  const elsewhere = path.join(f.dir, "elsewhere.json")
+  const link = path.join(userdata, "linked-settings.json")
+  fs.writeFileSync(elsewhere, "{}")
+  try { fs.symlinkSync(elsewhere, link, "file") } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error
+    // A junction still exercises a real reparse point when file symlinks require elevated rights.
+    fs.symlinkSync(path.dirname(elsewhere), link, "junction")
+  }
+  await assert.rejects(run(desktopArgs(f, "activate", link)), error => /must be a regular file/.test(error.stdout))
+  assert.equal(read(elsewhere), "{}")
+  assert(fs.lstatSync(link).isSymbolicLink())
+})
+
+test("desktop-config resolves explicit paths before saved paths and honors a different install home", async t => {
+  const f = setup(t)
+  const home = path.join(f.dir, "same home")
+  const pathInRecord = path.join(f.dir, "saved settings.json")
+  const explicit = path.join(f.dir, "explicit settings.json")
+  const newHome = path.join(f.dir, "new home")
+  fs.mkdirSync(f.stateDir)
+  fs.writeFileSync(path.join(f.stateDir, "install.json"), JSON.stringify({
+    product: "t3code-dio", t3Home: home, desktopSettingsPath: pathInRecord,
+  }))
+  const args = desktopArgs(f, "status")
+  assert.equal((await run(args)).desktopSettingsPath, pathInRecord)
+  assert.equal((await run(args.concat("--t3-home", home))).desktopSettingsPath, pathInRecord)
+  assert.equal((await run(args.concat("--t3-home", newHome))).desktopSettingsPath,
+    path.join(newHome, "userdata", "desktop-settings.json"))
+  assert.equal((await run(desktopArgs(f, "status", explicit).concat("--t3-home", newHome))).desktopSettingsPath, explicit)
+})
+
+test("desktop-config refuses corrupt settings, foreign selections and unowned backup folders byte-for-byte", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  const backups = path.join(f.stateDir, "desktop-settings-backup")
+  for (const original of ["{oops", "null", "[]", "false"]) {
+    fs.writeFileSync(settings, original)
+    for (const action of ["status", "activate", "deactivate"]) {
+      await assert.rejects(run(desktopArgs(f, action, settings)), error => /not a valid JSON object/.test(error.stdout))
+    }
+    assert.equal(read(settings), original)
+  }
+  for (const selection of [{ directory: path.join(f.dir, "another frontend") }, { serverUrl: "https://frontend.example" }]) {
+    const original = "\uFEFF" + JSON.stringify({ customFrontend: selection }, null, 4)
+    fs.writeFileSync(settings, original)
+    assert.equal((await run(desktopArgs(f, "status", settings))).status, "foreign")
+    await assert.rejects(run(desktopArgs(f, "activate", settings)), error => /Another custom frontend.*-SkipDesktopConfig/.test(error.stdout))
+    assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "foreign-preserved")
+    assert.equal(read(settings), original)
+  }
+  assert(!fs.existsSync(backups))
+  fs.mkdirSync(backups)
+  fs.writeFileSync(path.join(backups, "notes.txt"), "keep")
+  fs.writeFileSync(settings, "{}")
+  await assert.rejects(run(desktopArgs(f, "activate", settings)), error => /unowned path/.test(error.stdout))
+  assert.equal(read(settings), "{}")
+  assert.deepEqual(fs.readdirSync(backups), ["notes.txt"])
+})
+
+test("desktop-config clears a recorded selection after the build directory has gone", async t => {
+  const f = setup(t)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  const retired = path.join(f.dir, "Previous Dio Frontend")
+  fs.mkdirSync(f.stateDir)
+  fs.writeFileSync(path.join(f.stateDir, "install.json"), JSON.stringify({ product: "t3code-dio", frontendDir: retired }))
+  fs.writeFileSync(settings, JSON.stringify({
+    customFrontend: { directory: process.platform === "win32" ? retired.toUpperCase() : retired }, other: false,
+  }))
+  const status = await run(desktopArgs(f, "status", settings))
+  assert(status.selected && !status.frontendValid)
+  await assert.rejects(run(desktopArgs(f, "activate", settings)), error => /frontend is missing or invalid/.test(error.stdout))
+  assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "deactivated")
+  assert.deepEqual(JSON.parse(read(settings)), { other: false })
+})
+
+test("desktop-config notices another writer and keeps its changes", async t => {
+  const f = setup(t)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  await build(f.options)
+  fs.writeFileSync(settings, '{"before":true}')
+  const fsync = fs.fsyncSync
+  fs.fsyncSync = fd => {
+    fsync(fd)
+    fs.writeFileSync(settings, '{"concurrent":true}')
+  }
+  try {
+    await assert.rejects(main(desktopArgs(f, "activate", settings)), /Desktop settings changed during the update/)
+  } finally { fs.fsyncSync = fsync }
+  assert.equal(read(settings), '{"concurrent":true}')
+  assert(!fs.readdirSync(f.dir).some(name => name.startsWith("desktop-settings.json.tmp-")))
+})
+
+test("desktop-config can use Windows atomic replacement when rename reports a sharing error",
+  { skip: process.platform !== "win32" }, async t => {
+    const f = setup(t)
+    const settings = path.join(f.dir, "desktop-settings.json")
+    await build(f.options)
+    fs.writeFileSync(settings, '{"before":true}')
+    const rename = fs.renameSync
+    fs.renameSync = () => { throw Object.assign(new Error("Fixture sharing error"), { code: "EPERM" }) }
+    try {
+      assert.equal((await main(desktopArgs(f, "activate", settings))).status, "activated")
+    } finally { fs.renameSync = rename }
+    assert.deepEqual(JSON.parse(read(settings)), {
+      before: true, customFrontend: { directory: fs.realpathSync.native(f.frontend) },
+    })
+  })
+
+test("two state directories cannot concurrently activate different frontends in the same profile", async t => {
+  const f = setup(t)
+  const g = setup(t)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  await Promise.all([build(f.options), build(g.options)])
+  const results = await Promise.allSettled([run(desktopArgs(f, "activate", settings)), run(desktopArgs(g, "activate", settings))])
+  const winner = results.findIndex(result => result.status === "fulfilled")
+  assert.notEqual(winner, -1)
+  assert.equal(results[winner].value.status, "activated")
+  assert.match(results[1 - winner].reason?.stdout ?? "", /Another custom frontend/)
+  assert.equal(JSON.parse(read(settings)).customFrontend.directory, fs.realpathSync.native([f, g][winner].frontend))
+})
 
 test("build CLI promotes real files, preserves upstream HTML and publishes a complete manifest", async t => {
   const f = setup(t)
