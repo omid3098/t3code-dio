@@ -23,7 +23,7 @@ assert.equal(dominantDirection("Run npm test and check the output, then ب"), "r
 assert.equal(dominantDirection("Only English here, with a URL https://example.com/فارسی"), "ltr")
 assert.equal(cleanTechnicalText("before https://example.com/a after").trim(), "before   after")
 
-const defaultSans = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+const defaultSans = '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif'
 assert.equal(withPersianFont(""), `"T3 Persian", ${defaultSans}`)
 assert.equal(withPersianFont(null), `"T3 Persian", ${defaultSans}`)
 assert.equal(withPersianFont('"Inter", sans-serif'), '"T3 Persian", "Inter", sans-serif')
@@ -66,6 +66,7 @@ assert.doesNotMatch(focusCss, /@font-face\b/)
 assert.doesNotMatch(typographyCss, /--font-mono\s*:/)
 assert.doesNotMatch(typographyCss, /:root\s*\{/, "typography.css must scope overrides under html[data-t3pt-enabled=\"true\"]")
 assert.match(typographyCss, /html\[data-t3pt-enabled="true"\]\s*\{[^}]*--font-sans:/s)
+assert.ok(typographyCss.includes(`--font-sans: "T3 Persian", ${defaultSans};`))
 assert.match(typographyCss, /:is\(\.chat-markdown,\s*\.composer-tiptap\)\s+\[data-t3pt-direction="rtl"\]:is\(h1,\s*h2,\s*h3,\s*h4,\s*h5,\s*h6\)\s*\{[^}]*line-height:\s*1\.45/s)
 assert.match(typographyCss, /:is\(\.chat-markdown,\s*\.composer-tiptap\)\s+\[data-t3pt-direction="rtl"\]:is\(p,\s*li,\s*blockquote,\s*td,\s*th\)[^}]*line-height:\s*1\.7/s)
 assert.match(typographyCss, /:is\(ul,\s*ol\)\[data-t3pt-direction="rtl"\]:has\(>\s*li\[dir="ltr"\]\)/)
@@ -501,7 +502,10 @@ function createDomHarness(options = {}) {
       return {
         display: el.display || "block",
         getPropertyValue(prop) {
-          if (el === html && prop === "--font-sans") return options.computedFontSans || ""
+          if (el === html && prop === "--font-sans") {
+            return html.style.getPropertyValue(prop) ||
+              (html.dataset.t3ptEnabled === "true" ? `"T3 Persian", ${defaultSans}` : options.computedFontSans || "")
+          }
           return ""
         },
       }
@@ -806,6 +810,39 @@ function createDomHarness(options = {}) {
   h.localStorage.setItem("t3focus:settings", JSON.stringify({ persianTypography: true }))
   h.sandbox.window.dispatchEvent({ type: "t3dio:settings-changed" })
   assert.equal(api.isEnabled(), true)
+}
+
+// T3 loads its main stylesheet late and sets selected fonts inline.
+{
+  const options = {}
+  const h = createDomHarness(options)
+  const computedSans = () => h.sandbox.getComputedStyle(h.html).getPropertyValue("--font-sans")
+  const api = h.runRuntime()
+  assert.equal(computedSans(), `"T3 Persian", ${defaultSans}`)
+
+  const stylesheet = h.doc.createElement("link")
+  stylesheet.setAttribute("rel", "stylesheet")
+  const stylesheetLoaded = () => {
+    for (const listener of h.docListeners.get("load") || []) listener({ target: stylesheet })
+  }
+  for (const stack of [defaultSans, `"Example Sans",  ${defaultSans}`]) {
+    options.computedFontSans = stack
+    stylesheetLoaded()
+    assert.equal(computedSans(), `"T3 Persian", ${stack}`)
+    api.disable()
+    assert.equal(computedSans(), stack)
+    assert.equal(h.html.style.getPropertyValue("--font-sans"), "")
+    api.enable()
+    assert.equal(computedSans(), `"T3 Persian", ${stack}`)
+  }
+
+  const selectedSans = `"DM Sans", ${defaultSans}`
+  h.html.style.setProperty("--font-sans", selectedSans, "important")
+  stylesheetLoaded()
+  assert.equal(computedSans(), `"T3 Persian", ${selectedSans}`)
+  api.disable()
+  assert.equal(computedSans(), selectedSans)
+  assert.equal(h.html.style.getPropertyPriority("--font-sans"), "important")
 }
 
 // --- DOM Test 3: Malformed settings JSON still enables safely by default ---

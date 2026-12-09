@@ -3,7 +3,7 @@
 
   const VERSION = "1.0.0"
   const FONT_FAMILY = '"T3 Persian"'
-  const DEFAULT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+  const DEFAULT_SANS = '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif'
   const SETTINGS_KEY = "t3focus:settings"
   const SETTINGS_EVENT = "t3dio:settings-changed"
   const HAS_RTL_LETTER = /\p{Script=Arabic}/u
@@ -104,7 +104,6 @@
   let frame = 0
   let domObserved = false
   let waitingForBody = false
-  let baseComputedSans = ""
 
   function readStorage() {
     try {
@@ -139,13 +138,16 @@
     }
   }
 
-  function readComputedFont(name) {
+  function readStockSans() {
     if (typeof root.getComputedStyle !== "function") return ""
+    // The fallback rule masks the host stylesheet while this marker is set.
+    html.removeAttribute("data-t3pt-enabled")
     try {
-      const computed = root.getComputedStyle(html)?.getPropertyValue?.(name) ?? ""
-      return stripPersianFont(computed)
+      return root.getComputedStyle(html)?.getPropertyValue?.("--font-sans") ?? ""
     } catch {
       return ""
+    } finally {
+      html.dataset.t3ptEnabled = "true"
     }
   }
 
@@ -157,9 +159,7 @@
       if (name === "--font-composer" && !current) continue
       if (!current) {
         injectedDefaultFonts.add(name)
-        const base = name === "--font-sans" ? baseComputedSans : ""
-        const wanted = withPersianFont(base)
-        if (current !== wanted) html.style.setProperty(name, wanted)
+        html.style.setProperty(name, withPersianFont(readStockSans()))
         continue
       }
       if (!current.startsWith(FONT_FAMILY)) {
@@ -372,6 +372,16 @@
     if (enabled) ensureFontStack()
   }
 
+  function onStylesheetLoad(event) {
+    // T3 may load its main stylesheet after this script starts.
+    if (!enabled || !event.target?.matches?.('link[rel="stylesheet"]')) return
+    if (injectedDefaultFonts.has("--font-sans") &&
+        html.style.getPropertyValue("--font-sans").startsWith(FONT_FAMILY)) {
+      html.style.removeProperty("--font-sans")
+    }
+    ensureFontStack()
+  }
+
   function attachDom() {
     waitingForBody = false
     if (!enabled || !document.body) return
@@ -391,12 +401,6 @@
       ensureFontStack()
       return
     }
-    // Snapshot stylesheet --font-sans before setting data-t3pt-enabled overrides it.
-    if (html.style && !(html.style.getPropertyValue("--font-sans") ?? "").trim()) {
-      baseComputedSans = readComputedFont("--font-sans")
-    } else {
-      baseComputedSans = ""
-    }
     enabled = true
     if (html.dataset.t3ptEnabled !== "true") html.dataset.t3ptEnabled = "true"
     if (html.dataset.t3PersianRuntime !== VERSION) html.dataset.t3PersianRuntime = VERSION
@@ -404,6 +408,7 @@
     ensureFontStack()
     styleObserver.observe(html, { attributes: true, attributeFilter: ["style"] })
     document.addEventListener?.("input", onInput, true)
+    document.addEventListener?.("load", onStylesheetLoad, true)
     document.fonts?.addEventListener?.("loadingdone", onFontsLoaded)
 
     if (document.body) {
@@ -420,6 +425,7 @@
     domObserved = false
     styleObserver.disconnect()
     document.removeEventListener?.("input", onInput, true)
+    document.removeEventListener?.("load", onStylesheetLoad, true)
     document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded)
     if (waitingForBody) {
       document.removeEventListener?.("DOMContentLoaded", attachDom)
@@ -473,6 +479,7 @@
     domObserved = false
     styleObserver.disconnect()
     document.removeEventListener?.("input", onInput, true)
+    document.removeEventListener?.("load", onStylesheetLoad, true)
     document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded)
     win.removeEventListener?.(SETTINGS_EVENT, onSettingsChanged)
     win.removeEventListener?.("storage", onStorage)
