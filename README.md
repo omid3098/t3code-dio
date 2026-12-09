@@ -4,9 +4,9 @@
 
 ![Stock T3 Code and t3code-dio showing the same bilingual thread](docs/media/before-after.png)
 
-![Dio Mode settings in the T3 Code Desktop header](docs/media/settings-popover.png)
+![Dio Mode menu open from the T3 Code thread header](docs/media/settings-popover.png)
 
-A sample conversation in T3 Code's real styles.
+Screenshots of T3 Code Nightly `0.1.16-nightly.20261209.5954` with a made-up sample thread. Top: stock T3 Code. Bottom and menu: t3code-dio.
 
 ## Features
 
@@ -16,7 +16,7 @@ A sample conversation in T3 Code's real styles.
 
 ## Install on Windows
 
-Use a version of T3 Code Desktop that supports custom frontends. The build was checked with T3 Code Nightly `0.1.16-nightly.20261208.5941`.
+Use a version of T3 Code Desktop that supports custom frontends. The build was checked with T3 Code Nightly `0.1.16-nightly.20261209.5954`.
 
 1. Quit T3 Code Desktop so the installer can save your settings.
 2. Open PowerShell in this repository and run the installer to trust and use Dio's local files.
