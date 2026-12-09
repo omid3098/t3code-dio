@@ -41,8 +41,10 @@ test("headless Chromium collapses main work and read replies while preserving si
     ${source("focus.css")}
     ${typographyCss}
     </style>
-    <aside data-sidebar><ul><li data-thread-item><div data-sidebar-row>
+    <aside data-sidebar><ul><li data-thread-item><div data-sidebar-row="local:layout-fixture" aria-current="page">
       <span class="text-start" id="sidebar-title" dir="rtl">عنوان ترد فارسی</span>
+    </div></li><li data-thread-item><div data-sidebar-row="local:incoming">
+      <span class="text-start" dir="rtl">عنوان ترد فارسی</span>
     </div></li></ul></aside>
     <div data-chat-column><header data-chat-header><div><nav aria-label="Thread breadcrumb">
       <h2 class="text-start" id="header-title" dir="rtl">عنوان ترد فارسی</h2>
@@ -270,21 +272,23 @@ test("headless Chromium collapses main work and read replies while preserving si
         check(height("pending-approval-work") === 0, "resolved approval failed to hide");
         check(document.querySelector('[data-t3focus-control="work-count"]').textContent === "13", "resolved approval failed to update work count");
 
+        document.querySelector('[data-sidebar-row="local:layout-fixture"]').removeAttribute("aria-current");
+        document.querySelector('[data-sidebar-row="local:incoming"]').setAttribute("aria-current", "page");
         history.pushState(null, "", "/local/incoming");
         await new Promise(r => requestAnimationFrame(r));
         check(pill.hidden && api.getSnapshotState().unreadCount === 0, "outgoing replies leaked into the incoming thread's unread count");
         await api.handleMarkAllRead();
         const incomingKey = T3FocusCore.getThreadReadStorageKey("local/incoming");
         check(localStorage.getItem(incomingKey) === null, "mark-all saved outgoing replies");
-        document.querySelector(".messages-timeline-scroll").replaceChildren(silent);
-        silent.querySelector("[data-timeline-root]").setAttribute("data-thread-id", "local:incoming");
-        const reusedRow = silent.querySelector("[data-message-id]");
-        reusedRow.setAttribute("data-message-id", "incoming");
+        const outgoingTimeline = document.querySelector(".messages-timeline-scroll");
+        const incomingTimeline = outgoingTimeline.cloneNode(false);
+        incomingTimeline.innerHTML = ${JSON.stringify(frame(message("b1", "Reply in B"), "incoming-message"))};
+        outgoingTimeline.replaceWith(incomingTimeline);
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         check(!pill.hidden && pill.textContent === "1", "incoming reply was not counted after the timeline swapped");
         await api.handleMarkAllRead();
         const incoming = JSON.parse(localStorage.getItem(incomingKey));
-        check(incoming.readThrough.messageKeys.join(",") === "id:incoming", "mark-all failed to save only the incoming reply");
+        check(incoming.readThrough.messageKeys.join(",") === "id:b1", "mark-all failed to save only the incoming reply");
         byId("result").textContent = "PASS";
       } catch (error) { document.getElementById("result").textContent = "FAIL: " + error.message; }
     });</script>`;

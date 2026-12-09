@@ -1364,7 +1364,7 @@ test("a fresh virtualized node for an old reply cannot count or mark it in the d
   assert.deepEqual(Array.from(h.store[readKey].readThrough.messageKeys), ["id:b1"]);
 });
 
-test("the native thread title and timeline identity block unseen outgoing replies during a route change", async () => {
+test("the native thread title blocks unseen outgoing replies during a route change", async () => {
   const h = createHarness("t3code://app/#/local/a");
   await new Promise(setImmediate);
   const api = h.sandbox.__t3focusContent;
@@ -1386,22 +1386,13 @@ test("the native thread title and timeline identity block unseen outgoing replie
   h.meta1Container.remove();
   h.m2Wrap.container.remove();
   const outgoing = makeVirtualizedAssistantRow(h.doc, { id: "late-a", text: "New reply in A" });
-  const root = h.doc.createElement("div");
-  root.setAttribute("data-timeline-root", "true");
-  root.appendChild(outgoing.container);
-  h.timeline.appendChild(root);
+  h.timeline.appendChild(outgoing.container);
   h.sandbox.location.href = "t3code://app/#/local/b";
   assert.equal(api.getSnapshotState().unreadCount, 0, "the header still names A");
   await api.handleMarkAllRead();
   assert.equal(h.store["t3f:read:local/b"], undefined);
 
   title.textContent = "First thread, follow-up";
-  root.setAttribute("data-thread-id", "local:a");
-  assert.equal(api.getSnapshotState().unreadCount, 0, "the timeline still belongs to A");
-  await api.handleMarkAllRead();
-  assert.equal(h.store["t3f:read:local/b"], undefined);
-
-  root.setAttribute("data-thread-id", "local:b");
   outgoing.container.replaceWith(makeVirtualizedAssistantRow(h.doc, { id: "b1", text: "Reply in B" }).container);
   assert.equal(api.getSnapshotState().unreadCount, 1);
   await api.handleMarkAllRead();
@@ -1428,10 +1419,7 @@ test("same-title navigation leaves an unseen outgoing reply with its own thread"
   h.meta1Container.remove();
   h.m2Wrap.container.remove();
   const outgoing = makeVirtualizedAssistantRow(h.doc, { id: "late-a", text: "New reply in A" });
-  const root = h.doc.createElement("div");
-  root.setAttribute("data-timeline-root", "true");
-  root.appendChild(outgoing.container);
-  h.timeline.appendChild(root);
+  h.timeline.appendChild(outgoing.container);
   active.setAttribute("data-sidebar-row", "local:b");
   h.sandbox.location.href = "t3code://app/#/local/b";
   h.fireWindow("hashchange");
@@ -1454,8 +1442,10 @@ test("same-title navigation leaves an unseen outgoing reply with its own thread"
   active.setAttribute("data-sidebar-row", "local:b");
   h.sandbox.location.href = "t3code://app/#/local/b";
   h.fireWindow("hashchange");
-  root.setAttribute("data-thread-id", "local:b");
-  outgoing.container.replaceWith(makeVirtualizedAssistantRow(h.doc, { id: "b1", text: "Reply in B" }).container);
+  const incoming = h.doc.createElement("div");
+  incoming.className = "messages-timeline-scroll";
+  incoming.appendChild(makeVirtualizedAssistantRow(h.doc, { id: "b1", text: "Reply in B" }).container);
+  h.timeline.replaceWith(incoming);
   api.syncNow();
   assert.equal(pill.textContent, "1");
   assert.equal(api.getSnapshotState().unreadCount, 1);

@@ -638,19 +638,40 @@
     seenByThread.set(threadId, map);
   }
 
-  function renderedThreadMatches(threadId, mainScope, header, title) {
-    const parts = threadId.split("/");
-    const sidebarKey = parts.slice(-2).join(":");
-    const matchesId = (id) => !id || id === threadId || id === sidebarKey || id === parts[parts.length - 1];
-    const renderedIds = [mainScope.getAttribute?.("data-thread-id"), header?.getAttribute("data-thread-id")];
-    for (const root of mainScope.querySelectorAll("[data-timeline-root]")) {
-      if (!isInsideSidePane(root, mainScope)) renderedIds.push(root.getAttribute("data-thread-id"));
+  function getRenderedTimelineKey(scroller) {
+    if (!scroller) return null;
+    const fiberProperty = Object.keys(scroller).find((key) => key.startsWith("__reactFiber$"));
+    if (!fiberProperty) return null;
+    let fiber = scroller[fiberProperty];
+    while (fiber && typeof fiber.memoizedProps?.displayThreadKey !== "string") {
+      fiber = fiber.return;
     }
-    if (!renderedIds.every(matchesId)) return false;
+    if (!fiber) return null;
 
-    // A repeated title cannot identify a changed route, even with freshly mounted replies.
+    // React can keep the DOM node pointing at an older fiber. Follow the committed tree.
+    const path = [];
+    while (fiber.return) {
+      path.push(fiber);
+      fiber = fiber.return;
+    }
+    let current = fiber.stateNode?.current;
+    while (current && path.length) {
+      const expected = path.pop();
+      current = current.child;
+      while (current && current !== expected && current !== expected.alternate) current = current.sibling;
+    }
+    return current?.memoizedProps?.displayThreadKey ?? null;
+  }
+
+  function renderedThreadMatches(threadId, scroller, title) {
+    const sidebarKey = threadId.split("/").slice(-2).join(":");
+    const timelineKey = getRenderedTimelineKey(scroller);
+    if (timelineKey && timelineKey !== sidebarKey) return false;
+
+    // Without React's display key, new rows in the same scroller can still belong to the outgoing thread.
     if (renderedThread && threadId !== renderedThread.id && renderedThread.title &&
-        (!title || title === renderedThread.title) && !renderedIds.some(Boolean)) return false;
+        (!title || title === renderedThread.title) && !timelineKey &&
+        (!scroller || scroller === renderedThread.scroller)) return false;
 
     // T3's desktop sidebar uses environmentId:threadId and marks the active row with aria-current.
     if (!title) return true;
@@ -669,10 +690,11 @@
 
   function syncSeenEntries(threadId, mainScope) {
     if (!threadId) return [];
-    const header = getMainChatHeader();
-    const heading = header?.querySelector("h2");
+    const heading = getMainChatHeader()?.querySelector("h2");
     const title = (heading?.getAttribute("aria-label") || heading?.textContent)?.trim();
-    if (!renderedThreadMatches(threadId, mainScope, header, title)) return null;
+    const scroller = Array.from(mainScope.querySelectorAll(".messages-timeline-scroll"))
+      .find((el) => !isInsideSidePane(el, mainScope));
+    if (!renderedThreadMatches(threadId, scroller, title)) return null;
     const rows = [];
     // The URL and sidebar can advance before T3 replaces or recycles timeline rows.
     for (const row of mainScope.querySelectorAll(ASSISTANT_ROWS_SELECTOR)) {
@@ -686,8 +708,11 @@
       if (replyId && replyOwners.has(replyId) && replyOwners.get(replyId) !== threadId) return null;
       rows.push({ row, key, replyId, threadId });
     }
-    if (renderedThread?.id !== threadId || (title && title !== renderedThread.title)) {
-      renderedThread = { id: threadId, title };
+    if (renderedThread?.id !== threadId) {
+      renderedThread = { id: threadId, title, scroller };
+    } else {
+      if (title) renderedThread.title = title;
+      if (scroller) renderedThread.scroller = scroller;
     }
     for (const mount of rows) {
       mountedRowOwners.set(mount.row, mount);
@@ -1325,7 +1350,7 @@
       characterData: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["lang", "class", "hidden", "style", "href", "aria-current", "aria-label", "data-sidebar-row", "data-thread-id", "data-thread-details-panel", "data-approval-detail", "data-v2-item-type", "data-work-entry-id", "data-timeline-root", "data-timeline-row-id", "data-message-id", "data-side-chat-pane", "data-testid"],
+      attributeFilter: ["lang", "class", "hidden", "style", "href", "aria-current", "aria-label", "data-sidebar-row", "data-thread-details-panel", "data-approval-detail", "data-v2-item-type", "data-work-entry-id", "data-timeline-root", "data-timeline-row-id", "data-message-id", "data-side-chat-pane", "data-testid"],
     });
   }
 
