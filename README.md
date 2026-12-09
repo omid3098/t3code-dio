@@ -43,7 +43,9 @@ node tools/build-frontend.mjs build \
   --state-dir "$HOME/t3code-dio-frontend"
 ```
 
-In T3 Code, choose **View > Use Custom Frontend…**, select the `frontend` folder inside the state folder, and choose **Trust and Use**. To uninstall, choose **View > Restore Bundled Frontend**, then delete the state folder you chose for Dio.
+On macOS, the archive is typically at `/Applications/T3 Code.app/Contents/Resources/server.asar`.
+
+In T3 Code, choose **View > Use Custom Frontend…**, select the `frontend` folder inside the state folder, and choose **Trust and Use**. To uninstall, choose **View > Restore Bundled Frontend**, then run `node tools/build-frontend.mjs uninstall --state-dir <state-dir> --purge` with the same state folder. The command removes Dio's files and keeps unrelated files in that folder.
 
 ## Install the browser extension
 

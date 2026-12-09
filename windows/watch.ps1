@@ -5,6 +5,7 @@ param(
     [string]$RepoRoot,
     [string]$DesktopSettingsPath,
     [ValidateSet('activate', 'deactivate')][string]$CheckDesktopClosed,
+    [string]$RecordedDesktopExe,
     [int]$DesktopHelperPid,
     [string]$DesktopHelperExe,
     [ValidateRange(1, 86400)][int]$PollIntervalSeconds = 15,
@@ -138,16 +139,18 @@ function Invoke-DioDesktopConfig($Node, [string]$Repo, [string]$State, [string]$
     return Invoke-DioBuilder $Node $Repo $arguments
 }
 
-function Get-DioDesktopProcess([string]$Exe, [int]$HelperPid, [string]$HelperExe) {
+function Get-DioDesktopProcess([string[]]$Exe, [int]$HelperPid, [string]$HelperExe) {
     $names = @('T3 Code (Nightly).exe', 'T3 Code.exe', 'T3 Code (Beta).exe')
-    if ($Exe) { $names += [IO.Path]::GetFileName($Exe) }
+    foreach ($path in $Exe) {
+        if ($path) { $names += [IO.Path]::GetFileName($path) }
+    }
     $filter = ($names | Select-Object -Unique | ForEach-Object { "Name = '" + $_.Replace("'", "\'") + "'" }) -join ' OR '
     Get-CimInstance Win32_Process -Filter $filter | Where-Object {
         !$HelperPid -or $_.ProcessId -ne $HelperPid -or $_.ExecutablePath -ne $HelperExe
     }
 }
 
-function Assert-DioDesktopClosed([string]$Action, [string]$Exe, [int]$HelperPid, [string]$HelperExe) {
+function Assert-DioDesktopClosed([string]$Action, [string[]]$Exe, [int]$HelperPid, [string]$HelperExe) {
     if ($HelperPid -and (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId -ne $HelperPid) {
         throw 'Could not verify the desktop settings helper process.'
     }
@@ -263,7 +266,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 $ErrorActionPreference = 'Stop'
 if ($CheckDesktopClosed) {
-    try { Assert-DioDesktopClosed $CheckDesktopClosed $T3Exe $DesktopHelperPid $DesktopHelperExe } catch {
+    try { Assert-DioDesktopClosed $CheckDesktopClosed @($T3Exe, $RecordedDesktopExe) $DesktopHelperPid $DesktopHelperExe } catch {
         [Console]::Error.WriteLine($_.Exception.Message)
         exit 1
     }

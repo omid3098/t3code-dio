@@ -76,6 +76,30 @@ test("desktop-config creates settings with the frontend's exact native casing an
   assert.equal(status.frontendValid, true)
 })
 
+test("desktop-config recognizes Dio selections with extra fields and preserves them on activation", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const settings = path.join(f.dir, "desktop-settings.json")
+  const directory = fs.realpathSync.native(f.frontend)
+  const expected = { customFrontend: { directory, label: "custom" } }
+  const original = JSON.stringify(expected)
+  fs.writeFileSync(settings, original)
+  const active = await run(desktopArgs(f, "activate", settings))
+  assert.equal(active.status, "already-active")
+  assert.equal(active.changed, false)
+  assert.equal(read(settings), original)
+  await assert.rejects(run(["uninstall", "--state-dir", f.stateDir, "--desktop-settings", settings,
+    "--protect-desktop-settings"]), error => /Dio is still selected/.test(error.stdout))
+  assert(fs.existsSync(f.frontend))
+
+  const alias = path.dirname(directory) + path.sep + "." + path.sep + path.basename(directory)
+  fs.writeFileSync(settings, JSON.stringify({ customFrontend: { directory: alias, label: "custom" } }))
+  assert.equal((await run(desktopArgs(f, "activate", settings))).status, "activated")
+  assert.deepEqual(JSON.parse(read(settings)), expected)
+  assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "deactivated")
+  assert.deepEqual(JSON.parse(read(settings)), {})
+})
+
 test("desktop-config preserves nested Unicode settings, backs up exact BOM bytes and omits the deactivated key", async t => {
   const f = setup(t)
   await build(f.options)

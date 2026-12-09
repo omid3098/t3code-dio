@@ -125,7 +125,7 @@ try {
         throw "Expected a regular Dio state folder at '$StateRoot'."
     }
     $record = Join-Path $StateRoot 'install.json'
-    $null = Read-DioOwnedJson $record
+    $previousInstall = Read-DioOwnedJson $record
     $node = Get-DioNode $T3Exe
     $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath $env:T3CODE_HOME -ResolveOnly:$SkipDesktopConfig -CheckRecordedProfile
     $DesktopSettingsPath = $desktop.desktopSettingsPath
@@ -165,6 +165,26 @@ try {
         throw "The frontend build is incomplete at '$FrontendDir'."
     }
 
+    if ($previousInstall.desktopSettingsPath -and $previousInstall.desktopSettingsPath -ne $DesktopSettingsPath) {
+        $null = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath -ResolveOnly -CheckRecordedProfile
+    }
+    # Keep the profile discoverable if setup fails after activation.
+    [ordered]@{
+        product = 't3code-dio'
+        t3Exe = $T3Exe
+        stateRoot = $StateRoot
+        frontendDir = $FrontendDir
+        repoRoot = $RepoRoot
+        taskName = $TaskName
+        legacyTaskName = $LegacyTaskName
+        legacyRoot = $(if (!$SkipLegacyMigration) { $legacyDir })
+        autoSync = !$NoAutoSync
+        desktopSettingsPath = $DesktopSettingsPath
+        desktopConfigSkipped = [bool]$SkipDesktopConfig
+        t3Home = $desktop.t3Home
+        installedAt = [DateTime]::UtcNow.ToString('o')
+    } | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
+
     if (!$SkipDesktopConfig) {
         $activated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'activate' $DesktopSettingsPath -Exe $T3Exe -RequireDesktopClosed
         if ($activated.status -notin @('activated', 'already-active')) { throw 'Could not turn on Dio in T3 Code.' }
@@ -182,22 +202,6 @@ try {
 
     Stop-DioTask $TaskName $StateRoot -Remove:$NoAutoSync
     if (!$NoAutoSync) { Register-DioWatcher }
-
-    [ordered]@{
-        product = 't3code-dio'
-        t3Exe = $T3Exe
-        stateRoot = $StateRoot
-        frontendDir = $FrontendDir
-        repoRoot = $RepoRoot
-        taskName = $TaskName
-        legacyTaskName = $LegacyTaskName
-        legacyRoot = $(if (!$SkipLegacyMigration) { $legacyDir })
-        autoSync = !$NoAutoSync
-        desktopSettingsPath = $DesktopSettingsPath
-        desktopConfigSkipped = [bool]$SkipDesktopConfig
-        t3Home = $desktop.t3Home
-        installedAt = [DateTime]::UtcNow.ToString('o')
-    } | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

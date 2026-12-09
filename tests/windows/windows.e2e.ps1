@@ -319,6 +319,50 @@ console.log(start >= 0 && app[wire] === 1 && app[wire + 1] > 0 && app[wire + 2] 
         !(Test-Path -LiteralPath $manifestPath) -and !(Test-Path -LiteralPath $settingsPath)) 'Uninstall did not preserve the foreign settings while removing Dio.'
     Write-Host 'PASS install, doctor and uninstall preserve an explicitly selected foreign frontend.'
 
+    $customState = Join-Path $root 'Custom Dio State'
+    $customSettings = Join-Path $root 'Custom desktop settings.json'
+    $renamedExe = Join-Path (Split-Path -Parent $t3) 'Renamed Desktop.exe'
+    $overrideExe = Join-Path (Split-Path -Parent $t3) 'Desktop Override.exe'
+    Copy-Item -LiteralPath $t3 -Destination $overrideExe
+    $customInstall = @('-StateRoot', $customState, '-T3Exe', $renamedExe, '-DesktopSettingsPath', $customSettings,
+        '-TaskName', "$taskName-Custom", '-SkipLegacyMigration')
+    $fixtureInstall = Join-Path $repo 'windows\install.ps1'
+    $installScript = [IO.File]::ReadAllText($fixtureInstall)
+    $watcherDefinition = 'function Register-DioWatcher {'
+    Assert-E2E ($installScript.Contains($watcherDefinition)) 'Could not inject the watcher setup failure.'
+    try {
+        [IO.File]::WriteAllText($fixtureInstall, $installScript.Replace($watcherDefinition,
+            "$watcherDefinition`r`n    throw 'Test watcher setup failed.'"))
+        $blocked = Invoke-E2E 'install.ps1' $customInstall 1
+    } finally { [IO.File]::WriteAllText($fixtureInstall, $installScript) }
+    $customFrontend = Join-Path $customState 'frontend'
+    $customSelection = (Get-Content -LiteralPath $customSettings -Raw | ConvertFrom-Json).customFrontend.directory
+    Assert-E2E ($blocked.Contains('Test watcher setup failed.') -and $customSelection -ceq $customFrontend) 'The install did not fail after activating the custom profile.'
+    $customRecord = Join-Path $customState 'install.json'
+    Assert-E2E ((Get-Content -LiteralPath $customRecord -Raw | ConvertFrom-Json).desktopSettingsPath -ceq $customSettings) 'Failed setup did not retain the activated profile.'
+    $customHash = (Get-FileHash -LiteralPath $customSettings).Hash
+    $customUninstall = @('-StateRoot', $customState, '-T3Exe', $overrideExe)
+    $blocked = Invoke-E2E 'uninstall.ps1' ($customUninstall + @('-DesktopSettingsPath', $settingsPath)) 1
+    Assert-E2E ($blocked.Contains("Dio is still selected in '$customSettings'") -and (Test-Path -LiteralPath $customFrontend) -and
+        (Get-FileHash -LiteralPath $customSettings).Hash -eq $customHash -and !(Test-Path -LiteralPath $settingsPath)) 'Uninstall from the default profile removed or changed the still-selected custom frontend after failed setup.'
+    Write-Host 'PASS failed watcher setup retains the active custom profile and prevents removal from the default profile.'
+
+    $null = Invoke-E2E 'install.ps1' ($customInstall + '-NoAutoSync')
+    $desktopProcess = Start-Process -FilePath $renamedExe -ArgumentList '-e "setInterval(()=>{},1000)"' -WindowStyle Hidden -PassThru
+    $runningMessage = 'T3 Code Desktop is running with Dio selected.'
+    $blocked = Invoke-E2E 'uninstall.ps1' $customUninstall 1
+    Assert-E2E ($blocked.Contains($runningMessage)) 'Uninstall with an executable override missed the recorded running desktop.'
+    $blocked = try {
+        $null = Invoke-DioDesktopConfig (Get-DioNode $overrideExe) $repo $customState 'deactivate' $customSettings -Exe $overrideExe -RequireDesktopClosed
+    } catch { $_.Exception.Message }
+    Assert-E2E ($blocked -and $blocked.Contains($runningMessage) -and !$desktopProcess.HasExited -and
+        (Test-Path -LiteralPath $customFrontend) -and (Get-FileHash -LiteralPath $customSettings).Hash -eq $customHash) 'The pre-write guard missed the recorded running desktop or changed the active installation.'
+    $desktopProcess.Kill()
+    $desktopProcess.WaitForExit()
+    $desktopProcess.Dispose()
+    $desktopProcess = $null
+    Write-Host 'PASS both uninstall guards include the recorded renamed executable when another executable is supplied.'
+
     $activation = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration', '-NoTypography'))
     $firstManifest = (Get-FileHash -LiteralPath $manifestPath).Hash
     $settingsHash = (Get-FileHash -LiteralPath $settingsPath).Hash
@@ -343,6 +387,8 @@ console.log(start >= 0 && app[wire] === 1 && app[wire + 1] > 0 && app[wire + 2] 
     Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $first) 'The installer modified the synthetic archive.'
     Write-Host 'PASS activation through a real junction, no-op repeat, runtime fallback and feature flags.'
 
+    @{ customFrontend = @{ directory = $selection; label = 'custom' } } | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+    $settingsHash = (Get-FileHash -LiteralPath $settingsPath).Hash
     $installRecord = Join-Path $state 'install.json'
     $installHash = (Get-FileHash -LiteralPath $installRecord).Hash
     $savedHome = $env:T3CODE_HOME

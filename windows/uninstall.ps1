@@ -36,7 +36,7 @@ try {
         if (!$SkipDesktopConfig) {
             $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath -CheckRecordedProfile
             $DesktopSettingsPath = $desktop.desktopSettingsPath
-            if ($desktop.selected) { Assert-DioDesktopClosed 'deactivate' $desktopExe }
+            if ($desktop.selected) { Assert-DioDesktopClosed 'deactivate' @($desktopExe, $install.t3Exe) }
         }
         $arguments = @('uninstall', '--state-dir', $StateRoot)
         if ($T3Exe) { $arguments += @('--t3-exe', $T3Exe) }

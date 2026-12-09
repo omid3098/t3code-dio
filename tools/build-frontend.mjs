@@ -443,7 +443,7 @@ function readDesktopSettings(file) {
 
 function desktopSelection(selection, frontendDir, recordedDir) {
   if (selection == null) return { selected: false, other: null }
-  if (typeof selection.directory === "string" && Object.keys(selection).length === 1 &&
+  if (typeof selection === "object" && !Array.isArray(selection) && typeof selection.directory === "string" &&
       [frontendDir, recordedDir].some(dir => sameDirectory(selection.directory, dir))) {
     return { selected: true, other: null }
   }
@@ -557,13 +557,14 @@ async function desktopConfig(options) {
         throw new Error(`T3 Code cannot use the exact frontend path '${canonicalDir}'.`)
       }
       if (active) return { ...result, status: "already-active" }
-      document.customFrontend = { directory: canonicalDir }
+      document.customFrontend = { ...document.customFrontend, directory: canonicalDir }
     }
     if (bytes) saveDesktopBackup(stateDir, bytes)
     writeDesktopSettings(file, document, bytes, () => {
       if (options.requireDesktopClosed && process.platform === "win32") {
         const args = ["-File", path.join(ROOT, "windows", "watch.ps1"), "-CheckDesktopClosed", action]
         if (options.t3Exe) args.push("-T3Exe", options.t3Exe)
+        if (action === "deactivate" && install?.t3Exe) args.push("-RecordedDesktopExe", install.t3Exe)
         if (process.env.ELECTRON_RUN_AS_NODE === "1") {
           args.push("-DesktopHelperPid", String(process.pid), "-DesktopHelperExe", process.execPath)
         }
