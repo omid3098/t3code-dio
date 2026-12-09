@@ -405,13 +405,36 @@ function desktopPaths(options, stateDir) {
   return { install, desktopSettingsPath, t3Home }
 }
 
+function desktopSettingsFile(settingsPath) {
+  return path.join(physicalPath(path.dirname(settingsPath)), path.basename(settingsPath))
+}
+
+function parseDesktopSettings(bytes) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  // Match complete strings first so comment markers and commas inside them stay literal.
+  const uncommented = text.replace(/"(?:\\[\s\S]|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    token => token.startsWith('"') ? token : " ")
+  return JSON.parse(uncommented.replace(/"(?:\\[\s\S]|[^"\\])*"|,(?=\s*[}\]])/g, (token, index) => {
+    if (token !== ",") return token
+    let previous = index - 1
+    while (/\s/.test(uncommented[previous] ?? "")) previous--
+    return previous < 0 || "[{,:".includes(uncommented[previous]) ? token : ""
+  }))
+}
+
 function readDesktopSettings(file) {
   const info = stat(file)
   if (!info) return { document: {}, bytes: null, lastWriteTimeUtc: null }
   if (!info.isFile()) throw new Error(`Desktop settings must be a regular file at '${file}'.`)
+  if (process.platform === "win32") {
+    const reparse = desktopPowerShell(["-Command",
+      "$ErrorActionPreference = 'Stop'; [bool]([IO.File]::GetAttributes($env:T3DIO_SETTINGS_FILE) -band [IO.FileAttributes]::ReparsePoint)"],
+      { ...process.env, T3DIO_SETTINGS_FILE: file })
+    if (reparse.trim() !== "False") throw new Error(`Desktop settings must be a regular file without a reparse point at '${file}'.`)
+  }
   const bytes = fs.readFileSync(file)
   try {
-    const document = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+    const document = parseDesktopSettings(bytes)
     if (!document || typeof document !== "object" || Array.isArray(document)) throw new Error()
     return { document, bytes, lastWriteTimeUtc: info.mtime.toISOString() }
   } catch {
@@ -428,6 +451,16 @@ function desktopSelection(selection, frontendDir, recordedDir) {
   return { selected: false, other: typeof selection.directory === "string" ? selection.directory : JSON.stringify(selection) }
 }
 
+function assertRecordedProfile(file, install, frontendDir) {
+  if (!install?.desktopSettingsPath) return
+  const recorded = desktopSettingsFile(install.desktopSettingsPath)
+  if (pathKey(recorded) === pathKey(file)) return
+  const { document } = readDesktopSettings(recorded)
+  if (desktopSelection(document.customFrontend, frontendDir, install.frontendDir).selected) {
+    throw new Error(`Dio is still selected in '${install.desktopSettingsPath}'. Quit T3 Code and run uninstall.ps1 with that settings path first.`)
+  }
+}
+
 function saveDesktopBackup(stateDir, bytes) {
   const backupDir = path.join(stateDir, SETTINGS_BACKUP)
   requireOwner(backupDir)
@@ -442,7 +475,7 @@ function saveDesktopBackup(stateDir, bytes) {
 function desktopPowerShell(args, env = process.env) {
   const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
   try {
-    execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args],
+    return execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args],
       { env, windowsHide: true, encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] })
   } catch (error) {
     throw new Error(error.stderr?.trim() || error.message, { cause: error })
@@ -484,17 +517,19 @@ function writeDesktopSettings(file, document, original, beforeCommit) {
 async function desktopConfig(options) {
   const { action } = options
   if (!["activate", "deactivate", "status"].includes(action)) throw new Error("Specify --action activate, deactivate or status")
-  const dirs = locations(options)
+  const dirs = locations({ stateDir: options.stateDir })
   const { stateDir, frontendDir } = dirs
   protectInstallation(dirs)
-  const { desktopSettingsPath, t3Home } = desktopPaths(options, stateDir)
+  const { install, desktopSettingsPath, t3Home } = desktopPaths(options, stateDir)
   const result = { ok: true, changed: false, desktopSettingsPath, t3Home }
+  if (options.resolveOnly && !options.checkRecordedProfile) return result
+  const file = desktopSettingsFile(desktopSettingsPath)
+  if (options.checkRecordedProfile) assertRecordedProfile(file, install, frontendDir)
   if (options.resolveOnly) return result
-  const parent = physicalPath(path.dirname(desktopSettingsPath))
-  const file = path.join(parent, path.basename(desktopSettingsPath))
 
   function update() {
     const { install } = desktopPaths(options, stateDir)
+    if (action === "activate") assertRecordedProfile(file, install, frontendDir)
     const { document, bytes, lastWriteTimeUtc } = readDesktopSettings(file)
     const { selected, other } = desktopSelection(document.customFrontend, frontendDir, install?.frontendDir)
     const canonicalDir = stat(frontendDir)?.isDirectory() ? fs.realpathSync.native(frontendDir) : null
@@ -508,7 +543,7 @@ async function desktopConfig(options) {
     }
     if (other !== null) {
       if (action === "deactivate") return { ...result, status: "foreign-preserved", other }
-      throw new Error(`Another custom frontend is configured (${other}). Pass -SkipDesktopConfig to build Dio without activating it.`)
+      throw new Error(`Another custom frontend is configured (${other}). To use Dio instead, quit T3 Code, remove the customFrontend entry from '${desktopSettingsPath}', then run install.ps1 again.`)
     }
     if (action === "deactivate") {
       if (!selected) return { ...result, status: "already-inactive" }
@@ -528,7 +563,12 @@ async function desktopConfig(options) {
     if (bytes) saveDesktopBackup(stateDir, bytes)
     writeDesktopSettings(file, document, bytes, () => {
       if (options.requireDesktopClosed && process.platform === "win32") {
-        desktopPowerShell(["-File", path.join(ROOT, "windows", "watch.ps1"), "-CheckDesktopClosed", action])
+        const args = ["-File", path.join(ROOT, "windows", "watch.ps1"), "-CheckDesktopClosed", action]
+        if (options.t3Exe) args.push("-T3Exe", options.t3Exe)
+        if (process.env.ELECTRON_RUN_AS_NODE === "1") {
+          args.push("-DesktopHelperPid", String(process.pid), "-DesktopHelperExe", process.execPath)
+        }
+        desktopPowerShell(args)
       }
     })
     return { ...result, changed: true, status: action === "activate" ? "activated" : "deactivated" }
@@ -536,7 +576,7 @@ async function desktopConfig(options) {
 
   if (action === "status") return update()
   if (action === "deactivate" && !stat(file)) return { ...result, status: "already-inactive" }
-  return withWriter(stateDir, () => withWriter(parent, update, `.${path.basename(file)}.t3dio.lock`))
+  return withWriter(stateDir, () => withWriter(path.dirname(file), update, `.${path.basename(file)}.t3dio.lock`))
 }
 
 async function writeConfig(file, bytes) {
@@ -678,7 +718,8 @@ async function uninstall(options) {
     const files = options.purge ? purgeTargets(stateDir) : []
     if (options.protectDesktopSettings) {
       const { desktopSettingsPath, install } = desktopPaths(options, stateDir)
-      const file = path.join(physicalPath(path.dirname(desktopSettingsPath)), path.basename(desktopSettingsPath))
+      const file = desktopSettingsFile(desktopSettingsPath)
+      assertRecordedProfile(file, install, frontendDir)
       const { document } = readDesktopSettings(file)
       if (desktopSelection(document.customFrontend, frontendDir, install?.frontendDir).selected) {
         throw new Error("Dio is still selected in T3 Code. Quit T3 Code and run uninstall.ps1 without -SkipDesktopConfig.")
@@ -736,7 +777,8 @@ export async function main([command, ...args]) {
   const commands = { build, inspect, recover, uninstall, "desktop-config": desktopConfig }
   if (!Object.hasOwn(commands, command)) throw new Error("Expected build, inspect, recover, uninstall or desktop-config")
   const options = { "state-dir": { type: "string" } }
-  if (!["recover", "desktop-config"].includes(command)) Object.assign(options, { "t3-exe": { type: "string" }, asar: { type: "string" } })
+  if (command !== "recover") options["t3-exe"] = { type: "string" }
+  if (!["recover", "desktop-config"].includes(command)) options.asar = { type: "string" }
   if (command === "build") Object.assign(options, {
     "repo-root": { type: "string" }, "no-focus": { type: "boolean" }, "no-typography": { type: "boolean" },
     force: { type: "boolean" }, "persist-config": { type: "boolean" },
@@ -749,7 +791,8 @@ export async function main([command, ...args]) {
   if (command === "inspect") options["archive-only"] = { type: "boolean" }
   if (command === "desktop-config") Object.assign(options, {
     action: { type: "string" }, "desktop-settings": { type: "string" }, "t3-home": { type: "string" },
-    json: { type: "boolean" }, "resolve-only": { type: "boolean" }, "require-desktop-closed": { type: "boolean" },
+    "resolve-only": { type: "boolean" }, "require-desktop-closed": { type: "boolean" },
+    "check-recorded-profile": { type: "boolean" },
   })
   const { values } = parseArgs({ args, options })
   if (!values["state-dir"]) throw new Error("Specify --state-dir")
@@ -760,6 +803,7 @@ export async function main([command, ...args]) {
     expectedSha256: values["expected-sha256"], deferRuntime: values["defer-runtime"], archiveOnly: values["archive-only"],
     action: values.action, desktopSettings: values["desktop-settings"], t3Home: values["t3-home"],
     resolveOnly: values["resolve-only"], requireDesktopClosed: values["require-desktop-closed"],
+    checkRecordedProfile: values["check-recorded-profile"],
     protectDesktopSettings: values["protect-desktop-settings"],
   })
 }

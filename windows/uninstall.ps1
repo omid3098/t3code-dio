@@ -30,12 +30,13 @@ try {
     if ($root -or !$SkipDesktopConfig) {
         if ($T3Exe) { $T3Exe = Find-DioT3Exe $T3Exe }
         $node = Get-DioNode $T3Exe
+        $desktopExe = if ($T3Exe) { $T3Exe } elseif ($install.t3Exe) { $install.t3Exe } elseif ($node.ElectronAsNode) { $node.File }
         if ($node.ElectronAsNode) { $T3Exe = $node.File }
         if ($T3Exe) { Assert-DioStateOutsideInstall $StateRoot $T3Exe }
         if (!$SkipDesktopConfig) {
-            $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath
+            $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath -CheckRecordedProfile
             $DesktopSettingsPath = $desktop.desktopSettingsPath
-            if ($desktop.selected) { Assert-DioDesktopClosed 'deactivate' }
+            if ($desktop.selected) { Assert-DioDesktopClosed 'deactivate' $desktopExe }
         }
         $arguments = @('uninstall', '--state-dir', $StateRoot)
         if ($T3Exe) { $arguments += @('--t3-exe', $T3Exe) }
@@ -48,7 +49,7 @@ try {
         $null = Invoke-DioBuilder $node $RepoRoot ($preflight + '--check')
     }
     if (!$SkipDesktopConfig -and ($root -or $desktop.selected)) {
-        $deactivated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'deactivate' $DesktopSettingsPath -RequireDesktopClosed
+        $deactivated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'deactivate' $DesktopSettingsPath -Exe $desktopExe -RequireDesktopClosed
     }
     Stop-DioTask $TaskName $StateRoot -Remove
     if ($root -or $deactivated.changed) { $null = Invoke-DioBuilder $node $RepoRoot $removal }
@@ -60,4 +61,4 @@ try {
     $lock.Dispose()
 }
 
-Write-Host 'Dio is off and removed. Open T3 Code to use the built-in screens.'
+Write-Host "Dio is off and removed. Open T3 Code to use its standard interface."

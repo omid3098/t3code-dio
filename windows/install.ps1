@@ -127,18 +127,17 @@ try {
     $record = Join-Path $StateRoot 'install.json'
     $null = Read-DioOwnedJson $record
     $node = Get-DioNode $T3Exe
-    $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath $env:T3CODE_HOME -ResolveOnly:$SkipDesktopConfig
+    $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath $env:T3CODE_HOME -ResolveOnly:$SkipDesktopConfig -CheckRecordedProfile
     $DesktopSettingsPath = $desktop.desktopSettingsPath
+    $alreadyRunning = $false
     if (!$SkipDesktopConfig) {
         if ($desktop.status -eq 'foreign') {
-            throw "Another custom frontend is configured ($($desktop.other)). Pass -SkipDesktopConfig to build Dio without activating it."
+            throw "Another custom frontend is configured ($($desktop.other)). $(Get-DioForeignFrontendHelp $DesktopSettingsPath)"
         }
-        if ($desktop.status -eq 'already-active') {
-            if (Get-DioDesktopProcess) {
-                Write-Host "T3 Code's window will reload once. Running threads keep working."
-            }
+        if ($desktop.status -eq 'already-active' -and $desktop.frontendValid) {
+            $alreadyRunning = [bool](Get-DioDesktopProcess $T3Exe)
         } else {
-            Assert-DioDesktopClosed 'activate'
+            Assert-DioDesktopClosed 'activate' $T3Exe
         }
     }
     if (!$SkipLegacyMigration) {
@@ -167,8 +166,11 @@ try {
     }
 
     if (!$SkipDesktopConfig) {
-        $activated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'activate' $DesktopSettingsPath -RequireDesktopClosed
+        $activated = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'activate' $DesktopSettingsPath -Exe $T3Exe -RequireDesktopClosed
         if ($activated.status -notin @('activated', 'already-active')) { throw 'Could not turn on Dio in T3 Code.' }
+    }
+    if ($alreadyRunning -and $build.changed) {
+        Write-Host "T3 Code's window will reload once. Running threads keep working."
     }
 
     if (!$SkipLegacyMigration) {
@@ -206,6 +208,8 @@ try {
 
 if ($SkipDesktopConfig) {
     Write-Host 'Dio is built. Quit T3 Code and run install.ps1 without -SkipDesktopConfig to turn it on.'
+} elseif ($alreadyRunning) {
+    Write-Host 'Dio is updated.'
 } else {
     Write-Host 'Dio is on. Open T3 Code to use it.'
 }

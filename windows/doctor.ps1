@@ -92,28 +92,33 @@ try {
     $desktop = Invoke-DioDesktopConfig (Get-DioNode $T3Exe) $RepoRoot $StateRoot 'status' $DesktopSettingsPath
     $settingsFile = $desktop.desktopSettingsPath
     if ($desktop.selected -and !$desktop.frontendValid) {
-        Add-DioCheck 'Desktop activation' 'fail' "Dio is selected, but its frontend is missing or invalid at '$FrontendDir'."
+        Add-DioCheck 'Desktop activation' 'fail' "Dio is selected, but its frontend is missing or invalid at '$FrontendDir'. Quit T3 Code and run install.ps1 again, or run uninstall.ps1 to switch back."
     } elseif ($desktop.status -eq 'already-active') {
-        $running = @(Get-DioDesktopProcess | Sort-Object CreationDate)
+        $running = @(Get-DioDesktopProcess $T3Exe | Sort-Object CreationDate)
+        $configured = "Dio is configured in this profile ($settingsFile)."
         if (!$running.Count) {
-            Add-DioCheck 'Desktop activation' 'ok' "Configured for next T3 Code launch ($settingsFile)."
-        } elseif ($running[0].CreationDate -and
-            ([DateTimeOffset]$running[0].CreationDate -gt [DateTimeOffset]$desktop.lastWriteTimeUtc)) {
-            Add-DioCheck 'Desktop activation' 'ok' "Configured and loaded by T3 Code ($settingsFile)."
+            Add-DioCheck 'Desktop activation' 'ok' "$configured Open T3 Code to use it."
+        } elseif (!$running[0].CreationDate -or
+            ([DateTimeOffset]$running[0].CreationDate -le [DateTimeOffset]$desktop.lastWriteTimeUtc)) {
+            Add-DioCheck 'Desktop activation' 'info' "$configured If Dio Mode isn't in the thread header, restart T3 Code."
         } else {
-            Add-DioCheck 'Desktop activation' 'info' "Restart T3 Code to apply '$settingsFile' (or already active if T3 only saved window bounds)."
+            Add-DioCheck 'Desktop activation' 'ok' $configured
         }
     } elseif ($desktop.selected) {
         Add-DioCheck 'Desktop activation' 'info' "Quit T3 Code and run install.ps1 to update the frontend path in '$settingsFile'."
     } elseif ($desktop.status -eq 'foreign') {
-        Add-DioCheck 'Desktop activation' 'info' "Another custom frontend is configured ($($desktop.other))."
+        Add-DioCheck 'Desktop activation' 'info' "Another custom frontend is configured ($($desktop.other)). $(Get-DioForeignFrontendHelp $settingsFile)"
     } elseif ($install.desktopConfigSkipped -eq $true) {
         Add-DioCheck 'Desktop activation' 'info' 'Off (-SkipDesktopConfig). Quit T3 Code and run install.ps1 to turn Dio on.'
     } else {
         Add-DioCheck 'Desktop activation' 'info' 'Off. Quit T3 Code and run install.ps1 to turn Dio on.'
     }
 } catch {
-    Add-DioCheck 'Desktop activation' 'fail' $_.Exception.Message
+    $detail = $_.Exception.Message
+    if ($detail -like 'Desktop settings are not a valid JSON object*') {
+        $detail += ' Quit T3 Code, correct the settings file or restore a known-good copy, then run doctor.ps1.'
+    }
+    Add-DioCheck 'Desktop activation' 'fail' $detail
 }
 
 $ok = @($checks | Where-Object status -eq 'fail').Count -eq 0

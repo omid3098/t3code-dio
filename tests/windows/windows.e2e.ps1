@@ -22,6 +22,7 @@ Write-Host 'PASS PowerShell syntax for all five scripts.'
 . (Join-Path $sourceRepo 'windows\watch.ps1')
 $originalLocal = $env:LOCALAPPDATA
 $originalProfile = $env:USERPROFILE
+$liveExe = try { Find-DioT3Exe } catch { $null }
 $originalT3Home = $env:T3CODE_HOME
 $originalTemp = $env:TEMP
 $originalTmp = $env:TMP
@@ -136,13 +137,15 @@ try {
     }
     # Task Scheduler starts a fresh environment. Give its fixture watcher the same isolation as its caller.
     $fixtureWatch = Join-Path $repo 'windows\watch.ps1'
-    $environment = foreach ($name in @('TEMP', 'TMP', 'PSModuleAnalysisCachePath', 'LOCALAPPDATA', 'USERPROFILE', 'T3CODE_HOME')) {
+    $environment = foreach ($name in @('TEMP', 'TMP', 'PSModuleAnalysisCachePath', 'LOCALAPPDATA', 'USERPROFILE')) {
         '$env:' + $name + " = '" + [Environment]::GetEnvironmentVariable($name).Replace("'", "''") + "'"
     }
     $watchScript = [IO.File]::ReadAllText($fixtureWatch)
-    $fixtureQuery = "return Get-CimInstance Win32_Process -Filter `"Name = 'T3 Code (Nightly).exe' OR Name = 'T3 Code.exe'`""
+    $fixtureQuery = 'Get-CimInstance Win32_Process -Filter $filter | Where-Object {'
     Assert-E2E ($watchScript.Contains($fixtureQuery)) 'Could not isolate the desktop process guard.'
-    $watchScript = $watchScript.Replace($fixtureQuery, ($fixtureQuery + " | Where-Object ExecutablePath -EQ '" + $t3.Replace("'", "''") + "'"))
+    $scope = ' | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith(''' +
+        ($root + '\').Replace("'", "''") + ''', [StringComparison]::OrdinalIgnoreCase) } | Where-Object {'
+    $watchScript = $watchScript.Replace($fixtureQuery, ('Get-CimInstance Win32_Process -Filter $filter' + $scope))
     [IO.File]::WriteAllText($fixtureWatch, $watchScript.Replace('function Resolve-DioPath', (($environment -join [Environment]::NewLine) + [Environment]::NewLine + 'function Resolve-DioPath')))
     Copy-Item -LiteralPath (Join-Path $sourceRepo 'runtime') -Destination $repo -Recurse
     Copy-Item -LiteralPath (Join-Path $sourceRepo 'package.json') -Destination $repo
@@ -224,6 +227,46 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     }
     Write-Host 'PASS uninstall ignores the recorded executable and uses the trusted T3 runtime when Node is absent.'
 
+    $bundled = $t3
+    if ($liveExe) {
+        # Inspect Electron's RunAsNode fuse so the fixture can never open a desktop window.
+        $fuse = @'
+const app = require("node:fs").readFileSync(process.argv[1]);
+const sentinel = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
+const start = app.indexOf(sentinel);
+const wire = start + sentinel.length;
+console.log(start >= 0 && app[wire] === 1 && app[wire + 1] > 0 && app[wire + 2] === 49);
+'@
+        $fuseCheck = Invoke-DioHidden $node.Source @('-e', $fuse, $liveExe)
+        if ($fuseCheck.ExitCode -ne 0 -or $fuseCheck.Output.Trim() -ne 'true') { $liveExe = $null }
+    }
+    if ($liveExe) {
+        $bundledDir = Join-Path $root 'Bundled runtime'
+        $bundledResources = Join-Path $bundledDir 'resources'
+        New-Item -ItemType Directory -Path $bundledResources -Force | Out-Null
+        $bundled = Join-Path $bundledDir ([IO.Path]::GetFileName($liveExe))
+        Copy-Item -LiteralPath $liveExe -Destination $bundled
+        Get-ChildItem -LiteralPath (Split-Path -Parent $liveExe) -File |
+            Where-Object Extension -in @('.dll', '.dat', '.bin', '.pak') |
+            Copy-Item -Destination $bundledDir
+        Copy-Item -LiteralPath $archivePath -Destination $bundledResources
+    }
+    $bundledSettings = Join-Path $root 'Bundled settings.json'
+    $bundledState = Join-Path $root 'Bundled Dio State'
+    $bundledArgs = @('-T3Exe', $bundled, '-StateRoot', $bundledState, '-TaskName', "$taskName-Bundled", '-DesktopSettingsPath', $bundledSettings)
+    try {
+        $env:Path = $env:SystemRoot
+        Assert-E2E (!(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue)) 'Node is still on PATH.'
+        $null = Invoke-E2E 'install.ps1' ($bundledArgs + @('-NoAutoSync', '-SkipLegacyMigration'))
+        $selection = (Get-Content -LiteralPath $bundledSettings -Raw | ConvertFrom-Json).customFrontend.directory
+        Assert-E2E ($selection -ceq (Join-Path $bundledState 'frontend')) 'The bundled helper blocked fresh activation.'
+        $null = Invoke-E2E 'uninstall.ps1' $bundledArgs
+        Assert-E2E (!(Get-Content -LiteralPath $bundledSettings -Raw | ConvertFrom-Json).customFrontend -and
+            !(Test-Path -LiteralPath (Join-Path $bundledState 'frontend'))) 'The bundled helper blocked uninstall of an active selection.'
+    } finally { $env:Path = $savedPath }
+    $runtimeDescription = if ($liveExe) { 'copied T3 Code Electron runtime' } else { 'renamed Node fixture (bundled Node is unavailable)' }
+    Write-Host "PASS fresh activation and active uninstall off PATH using the $runtimeDescription."
+
     $null = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration', '-NoTypography', '-NoFocus')) 1
     $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') 1 | ConvertFrom-Json
     Assert-E2E (($report.checks | Where-Object name -eq 'Install record').detail -eq 'Not installed yet.' -and
@@ -244,6 +287,21 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     $desktopProcess = $null
     Write-Host 'PASS install refuses an open desktop and can build without activating, with doctor and NoDioMode coverage.'
 
+    foreach ($name in @('T3 Code (Beta).exe', 'Renamed Desktop.exe')) {
+        $testExe = Join-Path (Split-Path -Parent $t3) $name
+        Copy-Item -LiteralPath $t3 -Destination $testExe
+        $desktopProcess = Start-Process -FilePath $testExe -ArgumentList '-e "setInterval(()=>{},1000)"' -WindowStyle Hidden -PassThru
+        $guardExe = if ($name -eq 'T3 Code (Beta).exe') { $t3 } else { $testExe }
+        $blocked = Invoke-E2E 'install.ps1' (@('-T3Exe', $guardExe, '-StateRoot', $state, '-SkipLegacyMigration') + $tasks) 1
+        Assert-E2E ($blocked.Contains('T3 Code Desktop is running.') -and !$desktopProcess.HasExited -and
+            !(Test-Path -LiteralPath $settingsPath)) "Install missed the running $name process."
+        $desktopProcess.Kill()
+        $desktopProcess.WaitForExit()
+        $desktopProcess.Dispose()
+        $desktopProcess = $null
+    }
+    Write-Host 'PASS running desktop detection includes Beta and renamed executables.'
+
     $foreignSettings = Join-Path $root 'Other desktop settings.json'
     $otherDir = Join-Path $root 'Other frontend'
     @{ customFrontend = @{ directory = $otherDir } } | ConvertTo-Json | Set-Content -LiteralPath $foreignSettings -Encoding UTF8
@@ -252,8 +310,9 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     $otherManifest = (Get-FileHash -LiteralPath $manifestPath).Hash
     $foreignResult = Invoke-E2E 'install.ps1' ($install + $otherSettings + '-SkipLegacyMigration') 1
     $report = Invoke-E2E 'doctor.ps1' ($install + $otherSettings + '-Json') | ConvertFrom-Json
-    Assert-E2E ($foreignResult.Contains($otherDir) -and $foreignResult.Contains('-SkipDesktopConfig')) "Install did not explain the foreign selection. $foreignResult"
-    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains($otherDir)) 'Doctor did not identify the foreign selection.'
+    $foreignHelp = "remove the customFrontend entry from '$foreignSettings', then run install.ps1 again."
+    Assert-E2E ($foreignResult.Contains($otherDir) -and $foreignResult.Contains($foreignHelp)) "Install did not explain how to switch from the foreign selection. $foreignResult"
+    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains($foreignHelp)) 'Doctor omitted how to switch from the foreign selection.'
     Assert-E2E ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $otherManifest -and !(Get-DioTask $taskName)) 'Install changed Dio despite a foreign selection.'
     $null = Invoke-E2E 'uninstall.ps1' ($common + $tasks[0..1] + $otherSettings)
     Assert-E2E ((Get-FileHash -LiteralPath $foreignSettings).Hash -eq $foreignHash -and
@@ -284,16 +343,38 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $first) 'The installer modified the synthetic archive.'
     Write-Host 'PASS activation through a real junction, no-op repeat, runtime fallback and feature flags.'
 
+    $installRecord = Join-Path $state 'install.json'
+    $installHash = (Get-FileHash -LiteralPath $installRecord).Hash
+    $savedHome = $env:T3CODE_HOME
+    try {
+        $env:T3CODE_HOME = Join-Path $root 'Different T3 Home'
+        $blocked = Invoke-E2E 'install.ps1' ($install + @('-SkipDesktopConfig', '-NoAutoSync', '-SkipLegacyMigration')) 1
+        Assert-E2E ($blocked.Contains("Dio is still selected in '$settingsPath'")) 'Build-only reinstall lost the previous profile.'
+    } finally { $env:T3CODE_HOME = $savedHome }
+    $blocked = Invoke-E2E 'uninstall.ps1' ($common + $otherSettings) 1
+    Assert-E2E ($blocked.Contains("Dio is still selected in '$settingsPath'") -and
+        (Get-FileHash -LiteralPath $installRecord).Hash -eq $installHash -and (Get-FileHash -LiteralPath $settingsPath).Hash -eq $settingsHash -and
+        (Get-FileHash -LiteralPath $foreignSettings).Hash -eq $foreignHash -and (Test-Path -LiteralPath $manifestPath)) 'Uninstall with an override lost the recorded active profile or deleted the frontend.'
+    Write-Host 'PASS reinstall and uninstall retain the recorded profile while it still selects Dio.'
+
     $badSettings = Join-Path $root 'Invalid desktop settings.json'
     [IO.File]::WriteAllText($badSettings, '{invalid')
     $report = Invoke-E2E 'doctor.ps1' ($install + @('-DesktopSettingsPath', $badSettings, '-Json')) 1 | ConvertFrom-Json
-    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').status -eq 'fail') 'Doctor did not fail for corrupt settings.'
+    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains('correct the settings file')) 'Doctor did not explain how to recover from corrupt settings.'
     $index = Join-Path $state 'frontend\index.html'
     $savedIndex = Join-Path $root 'saved-index.html'
     Move-Item -LiteralPath $index -Destination $savedIndex
     try {
         $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') 1 | ConvertFrom-Json
-        Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains('frontend is missing or invalid')) 'Doctor did not fail for a selected frontend with a missing index.'
+        Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains('run install.ps1 again, or run uninstall.ps1 to switch back.')) 'Doctor did not give the recovery steps for a missing frontend.'
+        $desktopProcess = Start-Process -FilePath $t3 -ArgumentList '-e "setInterval(()=>{},1000)"' -WindowStyle Hidden -PassThru
+        $blocked = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration')) 1
+        Assert-E2E ($blocked.Contains('T3 Code Desktop is running.') -and !(Test-Path -LiteralPath $index) -and
+            (Get-FileHash -LiteralPath $settingsPath).Hash -eq $settingsHash) 'Install repaired a broken selected frontend while the desktop was open.'
+        $desktopProcess.Kill()
+        $desktopProcess.WaitForExit()
+        $desktopProcess.Dispose()
+        $desktopProcess = $null
     } finally { Move-Item -LiteralPath $savedIndex -Destination $index }
     Write-Host 'PASS doctor reports corrupt settings and a selected frontend with missing files.'
 
@@ -305,7 +386,7 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     Assert-E2E ($built.modules.typography -eq $false -and $built.modules.focus -eq $true) 'Watcher lost the persisted feature configuration.'
     Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $second) 'The watcher changed the synthetic archive.'
     $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') | ConvertFrom-Json
-    Assert-E2E ($report.ok -and ($report.checks | Where-Object name -eq 'Desktop activation').detail.StartsWith('Configured for next T3 Code launch')) 'Doctor did not report that Dio will load at launch.'
+    Assert-E2E ($report.ok -and ($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains('Open T3 Code to use it.')) 'Doctor did not explain that Dio is ready for the next launch.'
     Write-Host 'PASS one-shot update, promotion, persisted configuration, and next-launch activation.'
 
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -370,13 +451,17 @@ if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST
     $blocked = Invoke-E2E 'uninstall.ps1' ($common + '-SkipDesktopConfig') 1
     Assert-E2E ($blocked.Contains('Dio is still selected') -and (Test-Path -LiteralPath $manifestPath)) 'Skipped desktop config left an active selection pointing to a removed frontend.'
     $repeat = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-NoTypography'))
-    Assert-E2E ($repeat.Contains("T3 Code's window will reload once. Running threads keep working.") -and
+    Assert-E2E ($repeat.IndexOf("T3 Code's window will reload once.") -gt $repeat.IndexOf('Building Dio...') -and
+        $repeat.Trim().EndsWith('Dio is updated.') -and
         (Get-FileHash -LiteralPath $settingsPath).Hash -eq $settingsHash) 'Already-active installation failed while open or rewrote settings.'
+    $repeat = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-NoTypography'))
+    Assert-E2E (!$repeat.Contains('will reload') -and $repeat.Trim().EndsWith('Dio is updated.')) 'A no-op install announced a reload.'
     $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') 1 | ConvertFrom-Json
-    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.StartsWith('Configured and loaded by T3 Code')) 'Doctor did not identify a desktop launched after activation.'
+    $detail = ($report.checks | Where-Object name -eq 'Desktop activation').detail
+    Assert-E2E ($detail.StartsWith('Dio is configured in this profile') -and !$detail.Contains('loaded') -and !$detail.Contains('restart')) 'Doctor made a claim about a desktop launched after activation.'
     [IO.File]::SetLastWriteTimeUtc($settingsPath, [DateTime]::UtcNow)
     $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') 1 | ConvertFrom-Json
-    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.StartsWith('Restart T3 Code to apply')) 'Doctor did not identify a settings write after desktop launch.'
+    Assert-E2E (($report.checks | Where-Object name -eq 'Desktop activation').detail.Contains("If Dio Mode isn't in the thread header, restart T3 Code.")) 'Doctor did not give a restart hint when settings changed after launch.'
     Write-Host 'PASS guarded uninstall, active reinstall, and doctor process timing states.'
     $overlay = (Get-TestManifest).overlayHash
     Add-Content -LiteralPath $runtimeCss -Value '/* active desktop update */' -Encoding ASCII

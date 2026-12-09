@@ -5,6 +5,8 @@ param(
     [string]$RepoRoot,
     [string]$DesktopSettingsPath,
     [ValidateSet('activate', 'deactivate')][string]$CheckDesktopClosed,
+    [int]$DesktopHelperPid,
+    [string]$DesktopHelperExe,
     [ValidateRange(1, 86400)][int]$PollIntervalSeconds = 15,
     [switch]$Once,
     [switch]$Force
@@ -25,7 +27,7 @@ function Find-DioT3Exe([string]$ExplicitPath) {
     }
     $dir = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\t3code') -Force -ErrorAction SilentlyContinue
     if ($dir.PSIsContainer -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        foreach ($name in @('T3 Code (Nightly).exe', 'T3 Code.exe')) {
+        foreach ($name in @('T3 Code (Nightly).exe', 'T3 Code.exe', 'T3 Code (Beta).exe')) {
             $exe = Get-Item -LiteralPath (Join-Path $dir.FullName $name) -Force -ErrorAction SilentlyContinue
             if ($exe -and !$exe.PSIsContainer -and !($exe.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 return $exe.FullName
@@ -125,25 +127,39 @@ function Invoke-DioBuilder([hashtable]$Node, [string]$Root, [string[]]$Arguments
 }
 
 function Invoke-DioDesktopConfig($Node, [string]$Repo, [string]$State, [string]$Action, [string]$SettingsPath,
-    [string]$T3Home, [switch]$ResolveOnly, [switch]$RequireDesktopClosed) {
-    $arguments = @('desktop-config', '--action', $Action, '--state-dir', $State, '--json')
+    [string]$T3Home, [string]$Exe, [switch]$ResolveOnly, [switch]$RequireDesktopClosed, [switch]$CheckRecordedProfile) {
+    $arguments = @('desktop-config', '--action', $Action, '--state-dir', $State)
     if ($SettingsPath) { $arguments += @('--desktop-settings', (Resolve-DioPath $SettingsPath)) }
     if ($T3Home -and $T3Home.Trim()) { $arguments += @('--t3-home', (Resolve-DioPath $T3Home.Trim())) }
     if ($ResolveOnly) { $arguments += '--resolve-only' }
     if ($RequireDesktopClosed) { $arguments += '--require-desktop-closed' }
+    if ($CheckRecordedProfile) { $arguments += '--check-recorded-profile' }
+    if ($Exe) { $arguments += @('--t3-exe', $Exe) }
     return Invoke-DioBuilder $Node $Repo $arguments
 }
 
-function Get-DioDesktopProcess {
-    return Get-CimInstance Win32_Process -Filter "Name = 'T3 Code (Nightly).exe' OR Name = 'T3 Code.exe'"
+function Get-DioDesktopProcess([string]$Exe, [int]$HelperPid, [string]$HelperExe) {
+    $names = @('T3 Code (Nightly).exe', 'T3 Code.exe', 'T3 Code (Beta).exe')
+    if ($Exe) { $names += [IO.Path]::GetFileName($Exe) }
+    $filter = ($names | Select-Object -Unique | ForEach-Object { "Name = '" + $_.Replace("'", "\'") + "'" }) -join ' OR '
+    Get-CimInstance Win32_Process -Filter $filter | Where-Object {
+        !$HelperPid -or $_.ProcessId -ne $HelperPid -or $_.ExecutablePath -ne $HelperExe
+    }
 }
 
-function Assert-DioDesktopClosed([string]$Action) {
-    if (!(Get-DioDesktopProcess)) { return }
+function Assert-DioDesktopClosed([string]$Action, [string]$Exe, [int]$HelperPid, [string]$HelperExe) {
+    if ($HelperPid -and (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId -ne $HelperPid) {
+        throw 'Could not verify the desktop settings helper process.'
+    }
+    if (!(Get-DioDesktopProcess $Exe $HelperPid $HelperExe)) { return }
     if ($Action -eq 'deactivate') {
         throw 'T3 Code Desktop is running with Dio selected. Quit T3 Code first, then run uninstall.ps1 again.'
     }
-    throw 'T3 Code Desktop is running. Quit T3 Code first, then run install.ps1 again so Windows saves the custom frontend setting safely. (Pass -SkipDesktopConfig to build files without activating.)'
+    throw 'T3 Code Desktop is running. Quit T3 Code first, then run install.ps1 again. Use -SkipDesktopConfig to build without turning Dio on.'
+}
+
+function Get-DioForeignFrontendHelp([string]$SettingsPath) {
+    return "To use Dio instead, quit T3 Code, remove the customFrontend entry from '$SettingsPath', then run install.ps1 again."
 }
 
 function New-DioMutex([string]$Root, [string]$Purpose) {
@@ -247,7 +263,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 $ErrorActionPreference = 'Stop'
 if ($CheckDesktopClosed) {
-    try { Assert-DioDesktopClosed $CheckDesktopClosed } catch {
+    try { Assert-DioDesktopClosed $CheckDesktopClosed $T3Exe $DesktopHelperPid $DesktopHelperExe } catch {
         [Console]::Error.WriteLine($_.Exception.Message)
         exit 1
     }
@@ -415,7 +431,7 @@ try {
                         $sourceStamp = $archiveStamp
                     }
                     $canDefer = $false
-                    if (!$Force -and (!$builtStamp -or $builtStamp -eq $archiveStamp) -and (Get-DioDesktopProcess)) {
+                    if (!$Force -and (!$builtStamp -or $builtStamp -eq $archiveStamp) -and (Get-DioDesktopProcess $T3Exe)) {
                         $desktop = Invoke-DioDesktopConfig $node $RepoRoot $StateRoot 'status' $DesktopSettingsPath
                         $canDefer = $desktop.status -eq 'already-active'
                     }

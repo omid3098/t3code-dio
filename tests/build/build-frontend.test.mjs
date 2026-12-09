@@ -50,7 +50,7 @@ async function run(args) {
 }
 
 function desktopArgs(f, action, settings) {
-  const args = ["desktop-config", "--action", action, "--state-dir", f.stateDir, "--json"]
+  const args = ["desktop-config", "--action", action, "--state-dir", f.stateDir]
   return settings ? args.concat("--desktop-settings", settings) : args
 }
 
@@ -125,6 +125,53 @@ test("desktop-config resolves profile junctions and refuses a linked settings le
   assert(fs.lstatSync(link).isSymbolicLink())
 })
 
+test("desktop-config rejects a Windows reparse point even if Node reports a regular settings leaf",
+  { skip: process.platform !== "win32" }, async t => {
+    const f = setup(t)
+    const target = path.join(f.dir, "other")
+    const file = path.join(fs.realpathSync.native(f.dir), "desktop-settings.json")
+    fs.mkdirSync(target)
+    fs.symlinkSync(target, file, "junction")
+    const lstat = fs.lstatSync
+    fs.lstatSync = (item, options) => {
+      const info = lstat(item, options)
+      if (item === file) info.isFile = () => true
+      return info
+    }
+    try {
+      await assert.rejects(main(desktopArgs(f, "status", file)), /regular file without a reparse point/)
+      await assert.rejects(main(desktopArgs(f, "activate", file)), /regular file without a reparse point/)
+    } finally { fs.lstatSync = lstat }
+    assert(fs.lstatSync(file).isSymbolicLink())
+  })
+
+test("desktop-config accepts JSON comments and trailing commas while preserving literal text and backup bytes", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const file = path.join(f.dir, "desktop-settings.json")
+  const literal = 'https://example.test/a/*literal*/ and "quote",}'
+  const original = [
+    "\uFEFF{ // Window preferences",
+    `  "literal": ${JSON.stringify(literal)}, /* keep this in the backup */`,
+    '  "items": [1, {"enabled": true,},],',
+    "}",
+    "",
+  ].join("\r\n")
+  fs.writeFileSync(file, original)
+  assert.equal((await run(desktopArgs(f, "status", file))).status, "inactive")
+  assert.equal((await run(desktopArgs(f, "activate", file))).status, "activated")
+  assert.deepEqual(JSON.parse(read(file)), {
+    literal, items: [1, { enabled: true }], customFrontend: { directory: fs.realpathSync.native(f.frontend) },
+  })
+  const backups = path.join(f.stateDir, "desktop-settings-backup")
+  const saved = fs.readdirSync(backups).find(name => name.endsWith(".bak.json"))
+  assert.deepEqual(fs.readFileSync(path.join(backups, saved)), Buffer.from(original))
+
+  fs.writeFileSync(file, `{"literal": ${JSON.stringify(literal)}, "customFrontend": {"directory": ${JSON.stringify(fs.realpathSync.native(f.frontend))},},}`)
+  assert.equal((await run(desktopArgs(f, "deactivate", file))).status, "deactivated")
+  assert.deepEqual(JSON.parse(read(file)), { literal })
+})
+
 test("desktop-config resolves explicit paths before saved paths and honors a different install home", async t => {
   const f = setup(t)
   const home = path.join(f.dir, "same home")
@@ -148,7 +195,7 @@ test("desktop-config refuses corrupt settings, foreign selections and unowned ba
   await build(f.options)
   const settings = path.join(f.dir, "desktop-settings.json")
   const backups = path.join(f.stateDir, "desktop-settings-backup")
-  for (const original of ["{oops", "null", "[]", "false"]) {
+  for (const original of ["{oops", "null", "[]", "false", '{"items": [,]}']) {
     fs.writeFileSync(settings, original)
     for (const action of ["status", "activate", "deactivate"]) {
       await assert.rejects(run(desktopArgs(f, action, settings)), error => /not a valid JSON object/.test(error.stdout))
@@ -159,7 +206,7 @@ test("desktop-config refuses corrupt settings, foreign selections and unowned ba
     const original = "\uFEFF" + JSON.stringify({ customFrontend: selection }, null, 4)
     fs.writeFileSync(settings, original)
     assert.equal((await run(desktopArgs(f, "status", settings))).status, "foreign")
-    await assert.rejects(run(desktopArgs(f, "activate", settings)), error => /Another custom frontend.*-SkipDesktopConfig/.test(error.stdout))
+    await assert.rejects(run(desktopArgs(f, "activate", settings)), error => /Another custom frontend.*remove the customFrontend entry/.test(error.stdout))
     assert.equal((await run(desktopArgs(f, "deactivate", settings))).status, "foreign-preserved")
     assert.equal(read(settings), original)
   }
