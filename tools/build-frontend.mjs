@@ -25,8 +25,7 @@ function stat(file) {
   return fs.lstatSync(file, { throwIfNoEntry: false })
 }
 
-function jsonFile(file) {
-  const info = stat(file)
+function jsonFile(file, info = stat(file)) {
   if (!info) return null
   if (!info.isFile()) throw new Error(`Expected a real JSON file: ${file}`)
   return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""))
@@ -37,7 +36,7 @@ function ownedJson(file) {
   if (!info) return null
   if (info.isFile()) {
     try {
-      const data = jsonFile(file)
+      const data = jsonFile(file, info)
       if (data?.product === PRODUCT) return data
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
