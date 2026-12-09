@@ -307,7 +307,7 @@ function overlay(repoRoot, modules) {
   if (typeof version !== "string" || !version) throw new Error("Missing overlay package version")
   const names = ["LICENSE", "fonts/OFL.txt", "fonts/Vazirmatn.woff2", "fonts/vazirmatn.css"]
   if (modules.typography) names.push("typography/typography.css", "typography/typography.js")
-  if (modules.focus) names.push("focus/focus.css", "focus/core.js", "focus/focus.js")
+  if (modules.focus) names.push("focus/focus.css", "focus/core.js", "focus/timeline-key.js", "focus/focus.js")
   const runtime = path.join(repoRoot, "runtime")
   const hash = createHash("sha256")
   const files = names.map(name => {

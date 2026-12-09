@@ -29,9 +29,13 @@ test("Chrome manifest grants loopback-only access and points to the shared runti
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.background.service_worker, "background.js");
   assert.deepEqual(manifest.host_permissions, matches);
-  assert.deepEqual(manifest.content_scripts[0].matches, matches);
-  assert.deepEqual(manifest.content_scripts[0].js, ["focus/core.js", "focus/focus.js"]);
-  assert.deepEqual(manifest.content_scripts[0].css, ["fonts/vazirmatn.css", "focus/focus.css"]);
+  assert.deepEqual(manifest.content_scripts, [
+    { matches, js: ["focus/timeline-key.js"], world: "MAIN", run_at: "document_start" },
+    {
+      matches, js: ["focus/core.js", "focus/focus.js"], world: "ISOLATED",
+      css: ["fonts/vazirmatn.css", "focus/focus.css"], run_at: "document_start",
+    },
+  ]);
   assert.deepEqual(manifest.web_accessible_resources[0].resources, ["fonts/Vazirmatn.woff2"]);
   assert.deepEqual(manifest.web_accessible_resources[0].matches, matches);
 });

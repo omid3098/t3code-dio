@@ -15,7 +15,7 @@ const cli = fileURLToPath(new URL("../../tools/build-frontend.mjs", import.meta.
 const repo = path.resolve(path.dirname(cli), "..")
 const files = [
   "fonts/Vazirmatn.woff2", "fonts/vazirmatn.css", "fonts/OFL.txt", "typography/typography.css", "typography/typography.js",
-  "focus/focus.css", "focus/core.js", "focus/focus.js",
+  "focus/focus.css", "focus/core.js", "focus/timeline-key.js", "focus/focus.js",
 ]
 const read = file => fs.readFileSync(file, "utf8")
 const sha = bytes => createHash("sha256").update(bytes).digest("hex")
@@ -66,6 +66,7 @@ test("build CLI promotes real files, preserves upstream HTML and publishes a com
     '<link rel="stylesheet" href="/t3dio/focus/focus.css">',
     '<script defer src="/t3dio/typography/typography.js"></script>',
     '<script defer src="/t3dio/focus/core.js"></script>',
+    '<script defer src="/t3dio/focus/timeline-key.js"></script>',
     '<script defer src="/t3dio/focus/focus.js"></script>',
     "<!-- t3code-dio:end -->", "",
   ].join("\n")

@@ -11,6 +11,7 @@ const files = [
   ["browser/background.js", "background.js"],
   ["browser/icons", "icons"],
   ["runtime/focus/core.js", "focus/core.js"],
+  ["runtime/focus/timeline-key.js", "focus/timeline-key.js"],
   ["runtime/focus/focus.js", "focus/focus.js"],
   ["runtime/focus/focus.css", "focus/focus.css"],
   ["runtime/fonts/Vazirmatn.woff2", "fonts/Vazirmatn.woff2"],

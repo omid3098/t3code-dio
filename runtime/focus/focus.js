@@ -640,27 +640,21 @@
 
   function getRenderedTimelineKey(scroller) {
     if (!scroller) return null;
-    const fiberProperty = Object.keys(scroller).find((key) => key.startsWith("__reactFiber$"));
-    if (!fiberProperty) return null;
-    let fiber = scroller[fiberProperty];
-    while (fiber && typeof fiber.memoizedProps?.displayThreadKey !== "string") {
-      fiber = fiber.return;
-    }
-    if (!fiber) return null;
+    if (typeof globalThis.T3FocusTimelineKey === "function") return globalThis.T3FocusTimelineKey(scroller);
+    if (!globalThis.chrome?.runtime?.id) return null;
 
-    // React can keep the DOM node pointing at an older fiber. Follow the committed tree.
-    const path = [];
-    while (fiber.return) {
-      path.push(fiber);
-      fiber = fiber.return;
+    // Request the key from the page during this DOM read, before the next render can replace it.
+    let key = null;
+    const receive = (event) => {
+      if (event.target === scroller && typeof event.detail === "string") key = event.detail;
+    };
+    scroller.addEventListener("t3focus:timeline-key", receive);
+    try {
+      scroller.dispatchEvent(new Event("t3focus:request-timeline-key"));
+    } finally {
+      scroller.removeEventListener("t3focus:timeline-key", receive);
     }
-    let current = fiber.stateNode?.current;
-    while (current && path.length) {
-      const expected = path.pop();
-      current = current.child;
-      while (current && current !== expected && current !== expected.alternate) current = current.sibling;
-    }
-    return current?.memoizedProps?.displayThreadKey ?? null;
+    return key;
   }
 
   function renderedThreadMatches(threadId, scroller, title) {

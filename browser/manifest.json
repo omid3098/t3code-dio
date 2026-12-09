@@ -27,7 +27,17 @@
         "http://localhost:3773/*",
         "http://127.0.0.1:3773/*"
       ],
+      "js": ["focus/timeline-key.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://localhost:3773/*",
+        "http://127.0.0.1:3773/*"
+      ],
       "js": ["focus/core.js", "focus/focus.js"],
+      "world": "ISOLATED",
       "css": ["fonts/vazirmatn.css", "focus/focus.css"],
       "run_at": "document_start"
     }
