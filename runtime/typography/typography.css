@@ -1,0 +1,59 @@
+/* typography.js keeps inline stacks (including user-chosen Latin fonts) prefixed;
+   this scoped default covers first paint while Persian Typography is enabled. */
+html[data-t3pt-enabled="true"] {
+  --font-sans: "T3 Persian", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+html[data-t3pt-enabled="true"] [data-t3pt-direction] {
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+/* Vazirmatn line-height clearance so Persian diacritics and descenders never collide. */
+html[data-t3pt-enabled="true"] :is(.chat-markdown, .composer-tiptap) [data-t3pt-direction="rtl"]:is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.45;
+}
+
+html[data-t3pt-enabled="true"] :is(.chat-markdown, .composer-tiptap) [data-t3pt-direction="rtl"]:is(p, li, blockquote, td, th),
+html[data-t3pt-enabled="true"] :is([data-user-message-body], [data-testid="composer-editor"])[data-t3pt-direction="rtl"] {
+  line-height: 1.7;
+}
+
+html[data-t3pt-enabled="true"] :is(ul, ol)[data-t3pt-direction] > li {
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+/* Mixed RTL/LTR lists need opposite-side gutter so outside markers on opposite-direction
+   list items never clip at the edge. */
+html[data-t3pt-enabled="true"] :is(ul, ol)[data-t3pt-direction="rtl"]:has(> li[dir="ltr"]),
+html[data-t3pt-enabled="true"] :is(ul, ol)[data-t3pt-direction="ltr"]:has(> li[dir="rtl"]) {
+  padding-inline-end: var(--list-gutter, 1.25rem);
+}
+
+/* Keep code, math, and terminals strictly LTR inside RTL prose. */
+html[data-t3pt-enabled="true"] :is([data-t3pt-direction], .chat-markdown) :is(pre, code, kbd, samp, .katex, .xterm, .chat-markdown-codeblock, [data-thread-terminal-drawer]) {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+
+/* Match T3's rotation so its own RTL rule does not flip the chevron twice. */
+html[data-t3pt-enabled="true"] [data-markdown-details-summary][dir="rtl"]:not([data-panel-open]) > svg {
+  rotate: 180deg;
+}
+
+html[data-t3pt-enabled="true"] [data-t3pt-label] {
+  unicode-bidi: isolate;
+}
+
+/* Keep RTL titles next to the leading icon in the LTR app chrome. */
+html[data-t3pt-enabled="true"] :is(
+  [data-sidebar] [data-t3pt-label],
+  [data-slot="sidebar-menu-button"] [data-t3pt-label],
+  [data-thread-item] span,
+  [data-testid="sidebar-draft-row"] div,
+  header[data-chat-header] :is(h2, [data-t3pt-label])
+)[dir="rtl"] {
+  text-align: left;
+}

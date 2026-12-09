@@ -1,0 +1,14 @@
+{
+  "name": "t3code-dio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dio Mode (quiet focus reading mode and per-thread unread tracking) plus Vazirmatn and smart Persian/English RTL typography for T3 Code Desktop via Custom Frontend.",
+  "license": "MIT",
+  "scripts": {
+    "test:typography": "node tests/typography/runtime.test.cjs",
+    "test:focus": "node --test tests/focus/*.test.js",
+    "test:build": "node --test tests/build/*.test.mjs",
+    "test": "npm run test:typography && npm run test:focus && npm run test:build",
+    "build:chrome": "node browser/build-extension.mjs"
+  }
+}

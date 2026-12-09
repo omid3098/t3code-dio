@@ -1,0 +1,508 @@
+/* Dio Mode — unified scoped content styles for T3 Code Desktop & Chrome */
+
+/* Scope Hide Work strictly to the main timeline; never hide side chat panes or pending approvals. */
+html[data-t3focus-hide-work="true"]
+  [data-t3dio-main-timeline="true"]:not([data-side-chat-pane], [data-testid="side-thread-pane"])
+  :is(
+    [data-timeline-row-kind="work"],
+    [data-timeline-row-kind="work-live"],
+    [data-timeline-row-kind="work-toggle"],
+    [data-timeline-row-kind="thinking"],
+    [data-timeline-row-kind="turn-fold"],
+    [data-timeline-row-kind="attempt-fold"],
+    [data-timeline-row-kind="context-compaction"],
+    [data-timeline-row-kind="viewed-images"],
+    [data-timeline-row-kind="worktree-setup"],
+    [data-t3focus-empty="true"]
+  ):not(
+    [data-side-chat-pane] *,
+    [data-testid="side-thread-pane"] *,
+    [data-approval-detail],
+    [data-v2-item-type="approval_request"]:not([data-work-entry-id]),
+    :has(
+      [data-approval-detail],
+      [data-v2-item-type="approval_request"]:not([data-work-entry-id])
+    )
+  ) {
+  display: none !important;
+}
+
+/* Collapse only main-timeline frames whose timeline rows are all hidden, including silent turns. */
+html[data-t3focus-hide-work="true"]
+  :is(
+    [data-t3dio-main-timeline="true"]:not([data-side-chat-pane], [data-testid="side-thread-pane"])
+      .messages-timeline-row-frame,
+    .messages-timeline-row-frame:has(
+      [data-t3dio-main-timeline="true"]:not([data-side-chat-pane], [data-testid="side-thread-pane"])
+    )
+  ):not(
+    [data-side-chat-pane] *,
+    [data-testid="side-thread-pane"] *
+  ):has(
+    [data-timeline-row-kind="work"],
+    [data-timeline-row-kind="work-live"],
+    [data-timeline-row-kind="work-toggle"],
+    [data-timeline-row-kind="thinking"],
+    [data-timeline-row-kind="turn-fold"],
+    [data-timeline-row-kind="attempt-fold"],
+    [data-timeline-row-kind="context-compaction"],
+    [data-timeline-row-kind="viewed-images"],
+    [data-timeline-row-kind="worktree-setup"],
+    [data-t3focus-empty="true"]
+  ):not(
+    :has(
+      [data-approval-detail],
+      [data-v2-item-type="approval_request"]:not([data-work-entry-id])
+    )
+  ):not(
+    :has(
+      [data-timeline-row-kind]:not(:is(
+        [data-timeline-row-kind="work"],
+        [data-timeline-row-kind="work-live"],
+        [data-timeline-row-kind="work-toggle"],
+        [data-timeline-row-kind="thinking"],
+        [data-timeline-row-kind="turn-fold"],
+        [data-timeline-row-kind="attempt-fold"],
+        [data-timeline-row-kind="context-compaction"],
+        [data-timeline-row-kind="viewed-images"],
+        [data-timeline-row-kind="worktree-setup"],
+        [data-t3focus-empty="true"]
+      ))
+    )
+  ) {
+  display: none !important;
+}
+
+.t3focus-header-group,
+.t3focus-popover,
+.t3focus-rail-card,
+.t3focus-read-btn,
+.t3focus-collapse-btn,
+.t3focus-inline-meta {
+  box-sizing: border-box;
+  font-family: var(--font-sans, "Segoe UI", system-ui, sans-serif);
+}
+
+/* Share the single "T3 Persian" face declared in typography.css (with Chrome fallback). */
+[data-t3focus-ui][dir="rtl"],
+[data-t3focus-ui][dir="rtl"] button,
+[data-t3dio-ui][dir="rtl"],
+[data-t3dio-ui][dir="rtl"] button,
+html[lang^="fa"] [data-t3focus-ui],
+html[lang^="fa"] [data-t3focus-ui] button,
+html[lang^="fa"] [data-t3dio-ui],
+html[lang^="fa"] [data-t3dio-ui] button {
+  font-family: "T3 Persian", "T3FocusVazirmatn", "Vazirmatn", var(--font-sans, system-ui, sans-serif);
+}
+
+[data-t3focus-ui][hidden],
+[data-t3dio-ui][hidden] {
+  display: none !important;
+}
+
+.t3focus-header-group {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.t3focus-header-group button,
+.t3focus-popover button,
+.t3focus-rail-card button {
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--foreground, inherit);
+  cursor: pointer;
+  border: 0;
+  margin: 0;
+}
+
+.t3focus-header-group svg,
+.t3focus-popover svg,
+.t3focus-rail-card svg,
+.t3focus-read-btn svg,
+.t3focus-collapse-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.t3focus-header-group button:hover,
+.t3focus-popover button:hover,
+.t3focus-rail-card button:hover {
+  background: var(--secondary, rgba(128, 128, 128, 0.14));
+}
+
+.t3focus-header-group button:focus-visible,
+.t3focus-popover button:focus-visible,
+.t3focus-rail-card button:focus-visible,
+.t3focus-read-btn:focus-visible,
+.t3focus-collapse-btn:focus-visible {
+  outline: 2px solid var(--ring, var(--foreground, currentColor));
+  outline-offset: 2px;
+}
+
+.t3focus-header-group .t3focus-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+  border: 1px solid var(--border, #8884);
+  background: var(--card, transparent);
+  color: var(--muted-foreground, inherit);
+  font-weight: 500;
+}
+
+/* Quiet numeric unread count pill on the 4px spacing scale. */
+.t3focus-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--secondary, rgba(128, 128, 128, 0.14));
+  color: var(--foreground, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.t3focus-unread-pill[hidden] {
+  display: none !important;
+}
+
+.t3focus-popover {
+  position: fixed;
+  z-index: 1000;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 12px;
+  background: var(--popover, var(--card, #fff));
+  color: var(--popover-foreground, var(--foreground, #18181b));
+  box-shadow: 0 8px 24px #0003;
+  font-size: 12px;
+}
+
+.t3focus-popover-heading {
+  padding: 8px;
+  font-weight: 500;
+}
+
+.t3focus-divider {
+  height: 1px;
+  border: 0;
+  margin: 4px 0;
+  background: var(--border, #8884);
+}
+
+.t3focus-switch-row,
+.t3focus-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px;
+  border-radius: 8px;
+  background: transparent;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.t3focus-switch-row [data-t3focus-part="label"],
+.t3focus-action [data-t3focus-part="label"] {
+  flex: 1;
+}
+
+.t3focus-switch-row kbd {
+  font: 12px var(--font-mono, monospace);
+  direction: ltr;
+  padding: 0 4px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 4px;
+  color: var(--muted-foreground, inherit);
+}
+
+/* Exact 0.0px vertical thumb centering: 12px thumb at top: 4px inside 20px track. */
+.t3focus-switch {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 20px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--muted-foreground, #888) 35%, transparent);
+  transition: background-color 140ms ease;
+}
+
+.t3focus-switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--foreground, #fff);
+  transition: transform 140ms ease;
+}
+
+[aria-checked="true"] .t3focus-switch {
+  background: var(--primary, #18181b);
+}
+
+[aria-checked="true"] .t3focus-switch::after {
+  transform: translateX(12px);
+  background: var(--primary-foreground, #fff);
+}
+
+[dir="rtl"] .t3focus-switch::after,
+html[lang^="fa"] [data-t3focus-ui]:not([dir="ltr"]) .t3focus-switch::after {
+  left: auto;
+  right: 4px;
+}
+
+[dir="rtl"] [aria-checked="true"] .t3focus-switch::after,
+html[lang^="fa"] [data-t3focus-ui]:not([dir="ltr"]) [aria-checked="true"] .t3focus-switch::after {
+  transform: translateX(-12px);
+}
+
+.t3focus-popover-footer,
+.t3focus-popover [data-t3focus-control="fallback-actions"] {
+  border-top: 1px solid var(--border, #8884);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.t3focus-popover-footer button {
+  justify-content: center;
+}
+
+.t3focus-popover-footer [data-t3focus-part="label"] {
+  flex: none;
+}
+
+aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden])) > [data-thread-details-card] {
+  min-height: 0;
+  flex-shrink: 1;
+}
+
+.t3focus-rail-card {
+  flex: none;
+  padding: 4px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 12px;
+  background: var(--card, transparent);
+  color: var(--foreground, inherit);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.t3focus-rail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-rail-card .t3focus-more {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-more [data-t3focus-part="label"] {
+  display: none;
+}
+
+.t3focus-rail-card .t3focus-action svg {
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-count {
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--secondary, #8882);
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-unread-count {
+  color: var(--muted-foreground, inherit);
+  white-space: pre;
+}
+
+/* Theme-token WCAG AA foreground contrast in both Light and Dark themes. */
+[aria-pressed="true"] .t3focus-count {
+  background: color-mix(in srgb, var(--success, #22c55e) 12%, transparent);
+  color: var(--success-foreground, #15803d);
+}
+
+/* Per-message mark-as-read and collapse chips (symmetric 0 8px horizontal padding). */
+.t3focus-inline-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.t3focus-read-btn,
+.t3focus-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: var(--radius, 8px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.t3focus-read-btn:hover,
+.t3focus-collapse-btn:hover {
+  background: var(--secondary, rgba(128, 128, 128, 0.14));
+  color: var(--foreground, inherit);
+  border-color: var(--border, rgba(128, 128, 128, 0.24));
+}
+
+.t3focus-read-btn[aria-pressed="true"] {
+  color: var(--success-foreground, #15803d);
+  background: color-mix(in srgb, var(--success, #22c55e) 12%, transparent);
+  border-color: color-mix(in srgb, var(--success, #22c55e) 32%, transparent);
+}
+
+/* Keep the action bar visible on messages marked read so state stays legible without hover. */
+[data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]
+  :has(> .t3focus-read-btn) {
+  opacity: 1 !important;
+}
+
+/* Subtle dimming of read assistant messages, restored on hover/focus or while expanded. */
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"],
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:not([data-t3focus-expanded="true"])
+  .t3focus-read-dim-target {
+  opacity: 0.62;
+  transition: opacity 150ms ease;
+}
+
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:hover
+  [data-thread-find-text="true"],
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:focus-within
+  [data-thread-find-text="true"],
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:hover
+  .t3focus-read-dim-target,
+html[data-t3focus-dim-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"]:focus-within
+  .t3focus-read-dim-target {
+  opacity: 1;
+}
+
+/* Collapse read assistant messages to a ~2-line preview (3.5em for Vazirmatn 1.7 line-height clearance). */
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"],
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-measuring="true"]
+  [data-thread-find-text="true"] {
+  max-height: 3.5em;
+  overflow: hidden;
+}
+
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"] > :first-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"] .chat-markdown > :first-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-measuring="true"]
+  [data-thread-find-text="true"] > :first-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-measuring="true"]
+  [data-thread-find-text="true"] .chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"] > :last-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"] .chat-markdown > :last-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-measuring="true"]
+  [data-thread-find-text="true"] > :last-child,
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-measuring="true"]
+  [data-thread-find-text="true"] .chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+html[data-t3focus-collapse-read="true"]
+  [data-timeline-row-kind="message"][data-message-role="assistant"][data-t3focus-read="true"][data-t3focus-collapsible="true"]:not([data-t3focus-expanded="true"])
+  [data-thread-find-text="true"] {
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+}
+
+[data-t3focus-jump-flash="true"] {
+  outline: 2px solid var(--ring, var(--primary, #3b82f6));
+  outline-offset: 4px;
+  border-radius: var(--radius, 8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t3focus-switch,
+  .t3focus-switch::after,
+  .t3focus-read-btn,
+  .t3focus-collapse-btn,
+  [data-t3focus-read="true"] [data-thread-find-text="true"],
+  [data-t3focus-read="true"] .t3focus-read-dim-target {
+    transition: none !important;
+  }
+}

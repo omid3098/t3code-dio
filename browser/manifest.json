@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Dio Mode",
+  "version": "0.1.0",
+  "description": "Quiet work rows and keep track of unread replies in T3 Code.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://localhost:3773/*",
+    "http://127.0.0.1:3773/*"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Dio Mode",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:3773/*",
+        "http://127.0.0.1:3773/*"
+      ],
+      "js": ["focus/core.js", "focus/focus.js"],
+      "css": ["fonts/vazirmatn.css", "focus/focus.css"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["fonts/Vazirmatn.woff2"],
+      "matches": [
+        "http://localhost:3773/*",
+        "http://127.0.0.1:3773/*"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,419 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$originalCache = $env:PSModuleAnalysisCachePath
+$env:PSModuleAnalysisCachePath = [IO.Path]::Combine($env:TEMP, 'PSModuleAnalysisCache')
+$windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$windowsModules = Join-Path (Split-Path -Parent $windowsPowerShell) 'Modules'
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    Import-Module (Join-Path $windowsModules 'Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1') -Force
+}
+$sourceRepo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+$scriptNames = @('install.ps1', 'watch.ps1', 'doctor.ps1', 'uninstall.ps1')
+foreach ($path in @($PSCommandPath; $scriptNames | ForEach-Object { Join-Path $sourceRepo "windows\$_" })) {
+    $tokens = $null
+    $errors = $null
+    $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw "$path has syntax errors. $($errors -join ' ')" }
+}
+Write-Host 'PASS PowerShell syntax for all five scripts.'
+
+. (Join-Path $sourceRepo 'windows\watch.ps1')
+$originalLocal = $env:LOCALAPPDATA
+$originalProfile = $env:USERPROFILE
+$originalTemp = $env:TEMP
+$originalTmp = $env:TMP
+$base = (Resolve-Path -LiteralPath $env:TEMP).Path.TrimEnd('\')
+$root = Join-Path $base ("T3CodeDio Windows E2E $PID " + [Guid]::NewGuid().ToString('N'))
+$repo = Join-Path $root 'repository'
+$state = Join-Path $root 'Dio State'
+$t3 = Join-Path $root 'T3 Code\T3 Code.exe'
+$resources = Join-Path $root 'T3 Code\resources'
+$archivePath = Join-Path $resources 'server.asar'
+$manifestPath = Join-Path $state 'frontend\.t3dio-build.json'
+$taskName = "T3CodeDio-Test-$PID"
+$legacyTaskName = "$taskName-Legacy"
+$desktopProcess = $null
+$legacyProcess = $null
+$uninstallProcess = $null
+
+function Assert-E2E([bool]$Condition, [string]$Message) {
+    if (!$Condition) { throw $Message }
+}
+
+function Invoke-E2E([string]$Script, [string[]]$Arguments, [int]$ExpectedExit = 0) {
+    $options = @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+        '-File', (Join-Path $repo "windows\$Script"))
+    $modulePath = $env:PSModulePath
+    try {
+        $env:PSModulePath = $windowsModules
+        $result = Invoke-DioHidden $windowsPowerShell ($options + $Arguments)
+    } finally {
+        $env:PSModulePath = $modulePath
+    }
+    if ($result.ExitCode -ne $ExpectedExit) {
+        throw "$Script exited $($result.ExitCode), expected $ExpectedExit. $($result.Output) $($result.Error)"
+    }
+    return $result.Output
+}
+
+function New-TestAsar([string]$Label, [switch]$Patched) {
+    $legacy = if ($Patched) { '<!-- t3code-persian-typography:start -->' } else { '' }
+    $html = [Text.Encoding]::UTF8.GetBytes("<html><head><script src='/assets/main.js'></script>$legacy</head><body>$Label</body></html>")
+    $js = [Text.Encoding]::UTF8.GetBytes(@'
+/* composer-editor data-user-message-body data-thread-item data-timeline-root --font-sans --font-composer
+data-timeline-row-kind data-message-role data-message-id work-live turn-fold attempt-fold assistant-meta
+data-side-chat-pane side-thread-pane t3code:client-settings:v1 */
+'@)
+    $tree = @{ files = @{
+        apps = @{ files = @{ server = @{ files = @{ dist = @{ files = @{ client = @{ files = @{
+            'index.html' = @{ size = $html.Length; offset = '0' }
+            assets = @{ files = @{ 'main.js' = @{ size = $js.Length; offset = [string]$html.Length } } }
+        } } } } } } } }
+    }}
+    $json = [Text.Encoding]::UTF8.GetBytes(($tree | ConvertTo-Json -Compress -Depth 20))
+    $aligned = [int](4 * [Math]::Ceiling($json.Length / 4))
+    $temp = Join-Path $resources 'replacement.asar'
+    $writer = [IO.BinaryWriter]::new([IO.File]::Open($temp, [IO.FileMode]::CreateNew))
+    try {
+        $writer.Write([int]4)
+        $writer.Write([int](8 + $aligned))
+        $writer.Write([int](4 + $aligned))
+        $writer.Write([int]$json.Length)
+        $writer.Write($json)
+        $writer.Write([byte[]]::new($aligned - $json.Length))
+        $writer.Write($html)
+        $writer.Write($js)
+    } finally {
+        $writer.Dispose()
+    }
+    if (Test-Path -LiteralPath $archivePath) {
+        Move-Item -LiteralPath $temp -Destination $archivePath -Force
+    } else {
+        Move-Item -LiteralPath $temp -Destination $archivePath
+    }
+    return (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+}
+
+function Get-TestManifest {
+    $json = Get-Content -LiteralPath $manifestPath -Raw -ErrorAction SilentlyContinue
+    if ($json) { return ConvertFrom-Json -InputObject $json }
+}
+
+function Wait-E2E([scriptblock]$Condition, [string]$Message) {
+    $until = [DateTime]::UtcNow.AddSeconds(25)
+    do {
+        if (& $Condition) { return }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $until)
+    $log = Get-Content -LiteralPath (Join-Path $state 'watch.log') -Tail 10 -ErrorAction SilentlyContinue
+    throw "$Message $($log -join ' ')"
+}
+
+Assert-E2E (!(Get-DioTask $taskName) -and !(Get-DioTask $legacyTaskName)) 'The test task names are already in use.'
+Assert-E2E (!(Test-Path -LiteralPath $root)) 'The test directory already exists.'
+try {
+    $env:LOCALAPPDATA = Join-Path $root 'LocalAppData'
+    $env:USERPROFILE = Join-Path $root 'Profile'
+    $env:TEMP = Join-Path $root 'tmp'
+    $env:TMP = $env:TEMP
+    $env:PSModuleAnalysisCachePath = Join-Path $env:TEMP 'PSModuleAnalysisCache'
+    $legacyDir = Join-Path $root 'Custom Legacy State'
+    $settingsDir = Join-Path $env:USERPROFILE '.t3\userdata'
+    $directories = @($env:LOCALAPPDATA, $legacyDir, $settingsDir, $env:TEMP, $resources, (Join-Path $repo 'tools'), (Join-Path $repo 'windows'))
+    New-Item -ItemType Directory -Path $directories -Force | Out-Null
+    foreach ($name in $scriptNames) {
+        Copy-Item -LiteralPath (Join-Path $sourceRepo "windows\$name") -Destination (Join-Path $repo "windows\$name")
+    }
+    # Task Scheduler starts a fresh environment. Give its fixture watcher the same isolation as its caller.
+    $fixtureWatch = Join-Path $repo 'windows\watch.ps1'
+    $environment = foreach ($name in @('TEMP', 'TMP', 'PSModuleAnalysisCachePath', 'LOCALAPPDATA', 'USERPROFILE')) {
+        '$env:' + $name + " = '" + [Environment]::GetEnvironmentVariable($name).Replace("'", "''") + "'"
+    }
+    $watchScript = [IO.File]::ReadAllText($fixtureWatch)
+    [IO.File]::WriteAllText($fixtureWatch, $watchScript.Replace('function Resolve-DioPath', (($environment -join [Environment]::NewLine) + [Environment]::NewLine + 'function Resolve-DioPath')))
+    Copy-Item -LiteralPath (Join-Path $sourceRepo 'runtime') -Destination $repo -Recurse
+    Copy-Item -LiteralPath (Join-Path $sourceRepo 'package.json') -Destination $repo
+    Copy-Item -LiteralPath (Join-Path $sourceRepo 'LICENSE') -Destination $repo
+    $node = Get-Command node.exe -CommandType Application
+    Copy-Item -LiteralPath $node.Source -Destination $t3
+    $nodeVersion = Invoke-DioHidden $t3 @('--version')
+    Assert-E2E ($nodeVersion.Output.Trim() -match '^v(\d+)\.' -and [int]$Matches[1] -ge 18) 'The tests require Node.js 18 or newer.'
+    Set-Content -LiteralPath (Join-Path $resources 'app-update.yml') -Value "updaterCacheDirName: '$taskName-updater'" -Encoding ASCII
+
+    foreach ($name in @('build-frontend.mjs', 'asar-extract.mjs')) {
+        Copy-Item -LiteralPath (Join-Path $sourceRepo "tools\$name") -Destination (Join-Path $repo 'tools')
+    }
+    $runtimeCss = Join-Path $repo 'runtime\focus\focus.css'
+
+    $common = @('-T3Exe', $t3, '-StateRoot', $state)
+    $tasks = @('-TaskName', $taskName, '-LegacyTaskName', $legacyTaskName)
+    $install = $common + $tasks
+    $watch = $common + @('-RepoRoot', $repo)
+    $first = New-TestAsar 'First release'
+    $foreign = Join-Path $root 'Shared config'
+    New-Item -ItemType Directory -Path $foreign | Out-Null
+    $foreignConfig = Join-Path $foreign 'config.json'
+    [IO.File]::WriteAllText($foreignConfig, '{ "typography": true, "focus": false }', [Text.UTF8Encoding]::new($true))
+    $foreignHash = (Get-FileHash -LiteralPath $foreignConfig).Hash
+    $foreignArgs = @('-StateRoot', $foreign, '-TaskName', "$taskName-Foreign")
+    $null = Invoke-E2E 'install.ps1' ($foreignArgs + @('-T3Exe', $t3, '-NoAutoSync', '-SkipLegacyMigration')) 1
+    $null = Invoke-E2E 'uninstall.ps1' ($foreignArgs + '-Purge') 1
+    Assert-E2E ((Get-FileHash -LiteralPath $foreignConfig).Hash -eq $foreignHash -and
+        @(Get-ChildItem -LiteralPath $foreign -Force).Count -eq 1) 'Install or purge changed the unrelated config or its folder.'
+    Write-Host 'PASS install and purge refuse a foreign config without changing any files.'
+
+    $shared = Join-Path $root 'Shared install metadata'
+    $trustedDir = Join-Path $env:LOCALAPPDATA 'Programs\t3code'
+    New-Item -ItemType Directory -Path $shared, $trustedDir -Force | Out-Null
+    $trusted = Join-Path $trustedDir 'T3 Code (Nightly).exe'
+    $decoy = Join-Path $root 'Decoy.exe'
+    Copy-Item -LiteralPath $t3 -Destination $trusted
+    Copy-Item -LiteralPath $t3 -Destination $decoy
+    $record = Join-Path $shared 'install.json'
+    $savedPath = $env:Path
+    $savedTrace = $env:T3DIO_TEST_RUNTIME_LOG
+    $trace = Join-Path $root 'uninstall-runtime.log'
+    $fixtureBuilder = Join-Path $repo 'tools\build-frontend.mjs'
+    [IO.File]::AppendAllText($fixtureBuilder, @'
+
+if (process.env.T3DIO_TEST_RUNTIME_LOG) fs.appendFileSync(process.env.T3DIO_TEST_RUNTIME_LOG, process.execPath + "\n")
+'@)
+    try {
+        $env:Path = $env:SystemRoot
+        $env:T3DIO_TEST_RUNTIME_LOG = $trace
+        $untrusted = @{ t3Exe = $decoy }
+        $untrusted | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
+        $sharedArgs = @('-StateRoot', $shared, '-TaskName', "$taskName-Shared", '-Purge')
+        $null = Invoke-E2E 'uninstall.ps1' $sharedArgs 1
+        Assert-E2E (!(Test-Path -LiteralPath $trace)) 'Uninstall ran the builder before rejecting the unowned install record.'
+
+        $untrusted.product = 't3code-dio'
+        $untrusted | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
+        $null = Invoke-E2E 'uninstall.ps1' $sharedArgs
+        $executables = @(Get-Content -LiteralPath $trace)
+        Assert-E2E ($executables.Count -eq 2 -and !($executables | Where-Object { $_ -ne $trusted })) 'Uninstall ran a runtime outside the trusted install directory.'
+    } finally {
+        $env:Path = $savedPath
+        $env:T3DIO_TEST_RUNTIME_LOG = $savedTrace
+    }
+    Write-Host 'PASS uninstall ignores the recorded executable and uses the trusted T3 runtime when Node is absent.'
+
+    $null = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration', '-NoTypography', '-NoFocus')) 1
+    $activation = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration', '-NoTypography'))
+    $firstManifest = (Get-FileHash -LiteralPath $manifestPath).Hash
+    $savedPath = $env:Path
+    try {
+        $env:Path = $env:SystemRoot
+        $null = Invoke-E2E 'install.ps1' ($install + @('-NoAutoSync', '-SkipLegacyMigration', '-NoTypography'))
+    } finally {
+        $env:Path = $savedPath
+    }
+    Assert-E2E ($activation.Contains((Join-Path $state 'frontend')) -and $activation.Contains('Trust and Use')) 'Activation instructions are incomplete.'
+    Assert-E2E ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $firstManifest) 'A repeated install rebuilt the frontend.'
+    Assert-E2E (!(Get-DioTask $taskName)) 'NoAutoSync registered a task.'
+    Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $first) 'The installer modified the synthetic archive.'
+    Write-Host 'PASS no-auto-sync double install, executable runtime fallback, feature flags, and activation instructions.'
+
+    $second = New-TestAsar 'Second release'
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    $built = Get-TestManifest
+    $previous = Get-Content -LiteralPath (Join-Path $state 'previous\.t3dio-build.json') -Raw | ConvertFrom-Json
+    Assert-E2E ($built.sourceSha256 -eq $second -and $previous.sourceSha256 -eq $first) 'Watcher did not promote the new archive and retain the prior build.'
+    Assert-E2E ($built.modules.typography -eq $false -and $built.modules.focus -eq $true) 'Watcher lost the persisted feature configuration.'
+    Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $second) 'The watcher changed the synthetic archive.'
+    $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') | ConvertFrom-Json
+    Assert-E2E ($report.ok -and ($report.checks | Where-Object name -eq 'Desktop activation').status -eq 'info') 'Doctor did not report pending activation as informational.'
+    Write-Host 'PASS one-shot update, promotion, persisted configuration, and pending activation.'
+
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $legacyScript = Join-Path $legacyDir 'watch.ps1'
+    Set-Content -LiteralPath $legacyScript -Value 'param($Root); Start-Sleep -Seconds 180' -Encoding ASCII
+    $legacyArguments = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $legacyScript, '-Root', $legacyDir)
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument (Join-DioArguments (@('--headless', $windowsPowerShell) + $legacyArguments))
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskPath '\' -TaskName $legacyTaskName -Action $action -Principal $principal | Out-Null
+    $legacyArchive = Join-Path $legacyDir 'server.asar.backup'
+    Copy-Item -LiteralPath $archivePath -Destination $legacyArchive
+    $patchedHash = New-TestAsar 'Second release' -Patched
+    $legacyState = Join-Path $legacyDir 'state.json'
+    @{ t3Exe = $t3; originalSha256 = $second; patchedSha256 = $patchedHash } |
+        ConvertTo-Json | Set-Content -LiteralPath $legacyState -Encoding UTF8
+    $legacyStateHash = (Get-FileHash -LiteralPath $legacyState).Hash
+
+    $defaultLegacy = Join-Path $env:LOCALAPPDATA 'T3CodePersianTypography'
+    New-Item -ItemType Directory -Path $defaultLegacy | Out-Null
+    Copy-Item -LiteralPath $legacyArchive, $legacyState -Destination $defaultLegacy
+    $standalone = Join-Path $root 'Standalone Watcher State'
+    $null = Invoke-E2E 'watch.ps1' @('-T3Exe', $t3, '-RepoRoot', $repo, '-StateRoot', $standalone, '-Once')
+    $standaloneManifest = Get-Content -LiteralPath (Join-Path $standalone 'frontend\.t3dio-build.json') -Raw | ConvertFrom-Json
+    Assert-E2E (!(Test-Path -LiteralPath (Join-Path $standalone 'install.json')) -and
+        $standaloneManifest.sourceSha256 -eq $second -and
+        (Get-FileHash -LiteralPath $archivePath).Hash -eq $patchedHash) 'Standalone watcher must build from the verified default backup without modifying the patched archive.'
+    Write-Host 'PASS standalone watcher without install.json uses the verified default legacy backup.'
+
+    $sharedLegacy = Join-Path $root 'Shared legacy backup'
+    $foreignBackup = Join-Path $sharedLegacy 'legacy-backup'
+    $foreignState = Join-Path $foreignBackup 'state.json'
+    New-Item -ItemType Directory -Path $foreignBackup -Force | Out-Null
+    [IO.File]::WriteAllText($foreignState, '{ "owner": "another app" }', [Text.UTF8Encoding]::new($true))
+    $foreignHash = (Get-FileHash -LiteralPath $foreignState).Hash
+    $null = Invoke-E2E 'install.ps1' (@('-T3Exe', $t3, '-StateRoot', $sharedLegacy, '-NoAutoSync') + $tasks) 1
+    Assert-E2E ((Get-FileHash -LiteralPath $foreignState).Hash -eq $foreignHash -and
+        (Get-DioTask $legacyTaskName).State -ne 'Disabled') 'Migration changed the unrelated backup or disabled the legacy task.'
+    Write-Host 'PASS migration preserves the unrelated legacy backup and leaves its task alone.'
+
+    $migration = Invoke-E2E 'install.ps1' ($install + '-NoAutoSync')
+    Assert-E2E ($migration.Contains('old Persian typography patch')) 'Migration did not give the legacy archive notice.'
+    Assert-E2E ((Get-DioTask $legacyTaskName).State -eq 'Disabled') 'Migration did not disable the legacy test task.'
+    Assert-E2E (Test-Path -LiteralPath (Join-Path $state 'legacy-backup\task.xml') -PathType Leaf) 'Migration did not export the legacy task.'
+    $backupState = Get-Content -LiteralPath (Join-Path $state 'legacy-backup\state.json') -Raw | ConvertFrom-Json
+    Assert-E2E ($backupState.product -ceq 't3code-dio' -and $backupState.t3Exe -eq $t3 -and
+        $backupState.originalSha256 -eq $second -and $backupState.patchedSha256 -eq $patchedHash -and
+        (Get-FileHash -LiteralPath $legacyState).Hash -eq $legacyStateHash) 'Migration did not mark and save the legacy state without changing the source.'
+    Assert-E2E ((Get-TestManifest).sourceSha256 -eq $second -and
+        (Get-FileHash -LiteralPath $archivePath).Hash -eq $patchedHash) 'Migration must build from the original backup and leave the installed archive intact.'
+    $null = Invoke-E2E 'doctor.ps1' ($install + '-Json') 1
+    $overlay = (Get-TestManifest).overlayHash
+    Add-Content -LiteralPath $runtimeCss -Value '/* migrated runtime */' -Encoding ASCII
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    Assert-E2E ((Get-TestManifest).overlayHash -ne $overlay -and (Get-TestManifest).sourceSha256 -eq $second) 'Watcher did not reuse the verified custom-root backup for a runtime update.'
+    Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $patchedHash) 'Watcher modified the legacy-patched archive.'
+    Write-Host 'PASS custom legacy root, verified backup reuse on runtime update, and read-only migration.'
+
+    $settingsPath = Join-Path $settingsDir 'desktop-settings.json'
+    @{ customFrontend = @{ directory = (Join-Path $state 'frontend') } } |
+        ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+    $desktopProcess = Start-Process -FilePath $t3 -ArgumentList '-e "setInterval(()=>{},1000)"' -WindowStyle Hidden -PassThru
+    $overlay = (Get-TestManifest).overlayHash
+    Add-Content -LiteralPath $runtimeCss -Value '/* active desktop update */' -Encoding ASCII
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    Assert-E2E ((Get-TestManifest).overlayHash -eq $overlay) 'The watcher changed the active desktop on a runtime-only update.'
+    $null = Invoke-E2E 'watch.ps1' ($watch + @('-Once', '-Force'))
+    Assert-E2E ((Get-TestManifest).overlayHash -ne $overlay) 'Force did not apply the deferred runtime change.'
+    $cleanUpdate = New-TestAsar 'Clean upstream after migration'
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    Assert-E2E ((Get-TestManifest).sourceSha256 -eq $cleanUpdate) 'Watcher did not switch back to the updated upstream archive while the desktop was open.'
+    $overlay = (Get-TestManifest).overlayHash
+    Add-Content -LiteralPath $runtimeCss -Value '/* update after close */' -Encoding ASCII
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    Assert-E2E ((Get-TestManifest).overlayHash -eq $overlay) 'A second active runtime change was not deferred.'
+    $desktopProcess.Kill()
+    $desktopProcess.WaitForExit()
+    $null = Invoke-E2E 'watch.ps1' ($watch + '-Once')
+    Assert-E2E ((Get-TestManifest).overlayHash -ne $overlay) 'Watcher did not apply the runtime change after desktop exit.'
+    Write-Host 'PASS active desktop deferral, force override, clean ASAR update, and runtime rebuild after exit.'
+
+    $legacyProcess = Start-Process -FilePath $windowsPowerShell -ArgumentList (Join-DioArguments $legacyArguments) -WindowStyle Hidden -PassThru
+    $null = Invoke-E2E 'install.ps1' ($install + '-NoAutoSync')
+    Assert-E2E ($legacyProcess.WaitForExit(3000)) 'Installer left the matching standalone legacy watcher alive on a clean archive.'
+    Write-Host 'PASS retirement of a live custom-root legacy watcher on a clean archive.'
+
+    $log = Join-Path $state 'watch.log'
+    $starts = @(Select-String -LiteralPath $log -Pattern 'Watcher started\.').Count
+    $null = Invoke-E2E 'install.ps1' $install
+    Wait-E2E { (Get-DioTask $taskName).State -eq 'Running' -and
+        @(Select-String -LiteralPath $log -Pattern 'Watcher started\.').Count -gt $starts } 'The hidden scheduled watcher did not start.'
+    $starts++
+    $fullManifest = (Get-FileHash -LiteralPath $manifestPath).Hash
+    $null = Invoke-E2E 'install.ps1' $install
+    Wait-E2E { (Get-DioTask $taskName).State -eq 'Running' -and
+        @(Select-String -LiteralPath $log -Pattern 'Watcher started\.').Count -gt $starts } 'The hidden watcher did not restart after reinstall.'
+    Assert-E2E ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $fullManifest) 'Reinstall with auto-sync rebuilt an identical frontend.'
+    $task = Get-DioTask $taskName
+    Assert-E2E ($task.Settings.Hidden -and $task.Actions.Arguments.StartsWith('--headless powershell.exe ') -and
+        $task.Actions.Arguments.Contains('-WindowStyle Hidden') -and $task.Triggers.Count -eq 2 -and
+        @($task.Triggers | Where-Object { $_.Repetition.Interval -eq 'PT10M' }).Count -eq 1) 'Task definition lacks the hidden launch or watchdog trigger.'
+    Write-Host 'PASS hidden scheduled task, watchdog trigger, and double install with auto-sync.'
+
+    $third = New-TestAsar 'Third release'
+    Wait-E2E { (Get-TestManifest).sourceSha256 -eq $third } 'The running watcher did not promote the updated ASAR.'
+    $overlay = (Get-TestManifest).overlayHash
+    Add-Content -LiteralPath $runtimeCss -Value '/* E2E runtime change */' -Encoding ASCII
+    Wait-E2E { (Get-TestManifest).overlayHash -ne $overlay } 'The running watcher ignored a runtime change.'
+    $settingsPath = Join-Path $settingsDir 'desktop-settings.json'
+    @{ customFrontend = @{ directory = (Join-Path $state 'frontend') } } |
+        ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+    $settingsHash = (Get-FileHash -LiteralPath $settingsPath).Hash
+    $report = Invoke-E2E 'doctor.ps1' ($install + '-Json') | ConvertFrom-Json
+    Assert-E2E ($report.ok -and ($report.checks | Where-Object name -eq 'Desktop activation').status -eq 'ok') 'Doctor did not report healthy and active.'
+    Assert-E2E ((Get-FileHash -LiteralPath $settingsPath).Hash -eq $settingsHash) 'Doctor changed the synthetic desktop settings.'
+    Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $third) 'The scheduled watcher changed the synthetic archive.'
+    Write-Host 'PASS scheduled archive and runtime updates, doctor health, and read-only activation check.'
+
+    foreach ($name in @('frontend', 'previous')) {
+        $unowned = Join-Path $root "Unowned $name"
+        $folder = Join-Path $unowned $name
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'notes.txt'), 'keep')
+        $null = Invoke-E2E 'uninstall.ps1' @('-StateRoot', $unowned, '-TaskName', "$taskName-Unowned", '-Purge') 1
+        Assert-E2E ([IO.File]::ReadAllText((Join-Path $folder 'notes.txt')) -eq 'keep') "Uninstall removed the unowned $name."
+    }
+    $notes = Join-Path $state 'stage-notes'
+    $stale = Join-Path $state '.t3dio-stage-999-abandoned'
+    New-Item -ItemType Directory -Path $notes, $stale | Out-Null
+    [IO.File]::WriteAllText((Join-Path $notes 'notes.txt'), 'keep')
+    Copy-Item -LiteralPath (Join-Path $state 'frontend\.t3dio-owner.json') -Destination $stale
+    $uninstall = @('-StateRoot', $state)
+    $fileLock = Join-Path $state 'build.lock'
+    $claim = [IO.File]::Open($fileLock, 'CreateNew', 'Write', 'None')
+    try {
+        $bytes = [Text.Encoding]::ASCII.GetBytes((@{ product = 't3code-dio'; pid = $PID } | ConvertTo-Json -Compress))
+        $claim.Write($bytes, 0, $bytes.Length)
+    } finally { $claim.Dispose() }
+    $uninstallArgs = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repo 'windows\uninstall.ps1')) + $uninstall
+    $uninstallProcess = Start-Process -FilePath $windowsPowerShell -ArgumentList (Join-DioArguments $uninstallArgs) -WindowStyle Hidden -PassThru
+    try {
+        Wait-E2E {
+            $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($uninstallProcess.Id)" |
+                Where-Object { $_.CommandLine -like '*build-frontend.mjs*uninstall*' } | Select-Object -First 1
+            $child -and (Get-ChildItem -LiteralPath $state -Filter ".build-owner-$($child.ProcessId)-*")
+        } 'Uninstall did not wait for the manual builder writer lock.'
+        Assert-E2E ((Test-Path -LiteralPath $manifestPath) -and (Get-DioTask $taskName)) 'Uninstall changed the installation while another writer held the lock.'
+    } finally { [IO.File]::Delete($fileLock) }
+    Assert-E2E ($uninstallProcess.WaitForExit(30000) -and $uninstallProcess.ExitCode -eq 0) 'Uninstall did not resume after the writer released its lock.'
+    Assert-E2E (!(Get-DioTask $taskName) -and !(Test-Path -LiteralPath (Join-Path $state 'frontend')) -and
+        !(Test-Path -LiteralPath (Join-Path $state 'previous')) -and !(Test-Path -LiteralPath $stale) -and
+        (Test-Path -LiteralPath (Join-Path $state 'legacy-backup')) -and (Test-Path -LiteralPath $log)) 'Uninstall did not remove the build while preserving logs and backups.'
+    $leftover = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $repo 'windows\watch.ps1')) }
+    Assert-E2E (!$leftover) 'Uninstall left the scheduled PowerShell watcher running.'
+    $null = Invoke-E2E 'uninstall.ps1' ($uninstall + '-Purge')
+    Assert-E2E ([IO.File]::ReadAllText((Join-Path $notes 'notes.txt')) -eq 'keep') 'Purge removed the unrelated stage-notes directory.'
+    Move-Item -LiteralPath $notes -Destination (Join-Path $root 'preserved notes')
+    $null = Invoke-E2E 'uninstall.ps1' ($uninstall + @('-Purge', '-TaskName', $taskName)) 1
+    Assert-E2E ((Test-Path -LiteralPath $state -PathType Container) -and
+        @(Get-ChildItem -LiteralPath $state -Force).Count -eq 0 -and
+        !(Get-DioTask $taskName)) 'Purge changed the empty unowned state root or left a scheduled task.'
+    Assert-E2E ((Get-FileHash -LiteralPath $archivePath).Hash -eq $third -and
+        (Test-Path -LiteralPath $legacyState)) 'Purge changed the synthetic archive or original legacy state.'
+    Write-Host 'PASS uninstall with saved task name, manual writer contention, unowned data preservation, and purge.'
+} finally {
+    try {
+        foreach ($process in @($desktopProcess, $legacyProcess, $uninstallProcess)) {
+            if ($process) {
+                if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+                $process.Dispose()
+            }
+        }
+        if (Get-DioTask $taskName) { Stop-DioTask $taskName $state -Remove }
+    } finally {
+        try {
+            if (Get-DioTask $legacyTaskName) {
+                Stop-ScheduledTask -TaskPath '\' -TaskName $legacyTaskName -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskPath '\' -TaskName $legacyTaskName -Confirm:$false
+            }
+        } finally {
+            $env:LOCALAPPDATA = $originalLocal
+            $env:USERPROFILE = $originalProfile
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+            $env:PSModuleAnalysisCachePath = $originalCache
+            $target = [IO.Path]::GetFullPath($root)
+            if ($target.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($target)) {
+                [IO.Directory]::Delete($target, $true)
+            }
+        }
+    }
+}
