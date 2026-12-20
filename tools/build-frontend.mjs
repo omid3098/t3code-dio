@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isDeepStrictEqual, parseArgs } from "node:util"
 import { archiveHash, readClient, validateIndex, withArchive } from "./asar-extract.mjs"
+import FocusCore from "../runtime/focus/core.js"
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url))
 const MANIFEST = ".t3dio-build.json"
@@ -45,14 +46,17 @@ function ownedJson(file) {
   throw new Error(`Refusing to modify unowned path: ${file}`)
 }
 
-function configFor(stateDir) {
+function configFor(stateDir, resetModules = false) {
   const file = path.join(stateDir, "config.json")
   const config = ownedJson(file)
   if (!config) return { ...DEFAULTS }
-  if (typeof config?.typography !== "boolean" || typeof config?.focus !== "boolean") {
+  const { typography, focus } = resetModules ? DEFAULTS : config
+  if (typeof typography !== "boolean" || typeof focus !== "boolean") {
     throw new Error("config.json must contain boolean typography and focus settings")
   }
-  return { typography: config.typography, focus: config.focus }
+  const settings = { typography, focus }
+  if (config.sidebarLinks !== undefined) settings.sidebarLinks = FocusCore.normalizeSidebarLinks(config.sidebarLinks)
+  return settings
 }
 
 function locations(options) {
@@ -304,12 +308,15 @@ export async function recover(options) {
   })
 }
 
-function overlay(repoRoot, modules) {
+function overlay(repoRoot, modules, sidebarLinks) {
   const version = jsonFile(path.join(repoRoot, "package.json"))?.version
   if (typeof version !== "string" || !version) throw new Error("Missing overlay package version")
   const names = ["LICENSE", "fonts/OFL.txt", "fonts/Vazirmatn.woff2", "fonts/vazirmatn.css"]
   if (modules.typography) names.push("typography/typography.css", "typography/typography.js")
-  if (modules.focus) names.push("focus/focus.css", "focus/core.js", "focus/timeline-key.js", "focus/focus.js")
+  const linksData = sidebarLinks?.length ? encodeURIComponent(JSON.stringify(sidebarLinks)) : ""
+  if (modules.focus || linksData) names.push("focus/focus.css", "focus/core.js")
+  if (modules.focus) names.push("focus/timeline-key.js")
+  if (modules.focus || linksData) names.push("focus/focus.js")
   const runtime = path.join(repoRoot, "runtime")
   const hash = createHash("sha256")
   const files = names.map(name => {
@@ -319,7 +326,8 @@ function overlay(repoRoot, modules) {
     hash.update(JSON.stringify([name, bytes.length]) + "\n").update(bytes)
     return { name, bytes }
   })
-  return { version, files, modules, hash: hash.digest("hex") }
+  if (linksData) hash.update("sidebarLinks:" + linksData)
+  return { version, files, modules, linksData, hash: hash.digest("hex") }
 }
 
 function applyOverlay(stage, payload) {
@@ -332,8 +340,13 @@ function applyOverlay(stage, payload) {
     fs.writeFileSync(file, bytes, { flag: "wx" })
     if (name.endsWith(".css")) links.push(`<link rel="stylesheet" href="/t3dio/${name}">`)
     if (name.endsWith(".js")) {
-      const standalone = !payload.modules.focus && name === "typography/typography.js" ? ' data-t3dio-typography-only="true"' : ""
-      scripts.push(`<script defer src="/t3dio/${name}"${standalone}></script>`)
+      let attributes = ""
+      if (!payload.modules.focus && name === "typography/typography.js") attributes = ' data-t3dio-typography-only="true"'
+      if (payload.linksData && name === "focus/focus.js") {
+        attributes = ` data-t3dio-sidebar-links="${payload.linksData}"`
+        if (!payload.modules.focus) attributes += ' data-t3dio-sidebar-only="true"'
+      }
+      scripts.push(`<script defer src="/t3dio/${name}"${attributes}></script>`)
     }
   }
   const file = path.join(stage, "index.html")
@@ -622,10 +635,10 @@ export async function build(options) {
     requireBuildOwners(dirs)
     cleanStagesAndClaims(stateDir)
     await restore(dirs)
-    const defaults = options.persistConfig ? DEFAULTS : configFor(stateDir)
+    const defaults = configFor(stateDir, options.persistConfig)
     const modules = { typography: options.typography ?? defaults.typography, focus: options.focus ?? defaults.focus }
     if (!modules.typography && !modules.focus) throw new Error("Enable at least one module")
-    const payload = overlay(repoRoot, modules)
+    const payload = overlay(repoRoot, modules, defaults.sidebarLinks)
     for (let attempt = 1; attempt <= 3; attempt++) {
       let stage, manifest, skipped, deferred, after, failure, changedDuringRead = false
       try {
@@ -674,7 +687,8 @@ export async function build(options) {
         let priorConfig
         if (options.persistConfig) {
           priorConfig = ownedJson(configFile) ? fs.readFileSync(configFile) : null
-          await writeConfig(configFile, JSON.stringify({ product: PRODUCT, ...modules }, null, 2) + "\n")
+          const config = { product: PRODUCT, ...modules, sidebarLinks: defaults.sidebarLinks }
+          await writeConfig(configFile, JSON.stringify(config, null, 2) + "\n")
         }
         try {
           if (!skipped) await promote(dirs, stage)

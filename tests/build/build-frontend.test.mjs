@@ -396,6 +396,66 @@ test("installer persists switches, watcher reuses them, and temporary switches l
   assert.deepEqual((await build(f.options)).modules, { focus: true, typography: true })
 })
 
+test("sidebarLinks survive installer and watcher builds, affect caching and stay out of the manifest", async t => {
+  const f = setup(t)
+  const config = path.join(f.stateDir, "config.json")
+  const baseline = await build({ ...f.options, persistConfig: true })
+  const original = read(path.join(f.frontend, "index.html"))
+  const configure = sidebarLinks => fs.writeFileSync(config, JSON.stringify({ product: "t3code-dio", ...baseline.modules, sidebarLinks }))
+  const links = [
+    { label: 'Local Tool "A" & </script>', url: "http://127.0.0.1:41234" },
+    { label: "Local Tool B", url: "http://localhost/path?a=1&b=2" },
+    { label: "Local Tool C", url: "http://[::1]/" },
+    { label: "Docs", url: "https://example.test/guide#start" },
+  ]
+  configure([])
+  assert.equal((await build(f.options)).skipped, true)
+  configure([{ ...links[0], label: "  " + links[0].label + "  ", extra: "unused" }, ...links.slice(1)])
+  const installed = await run([...f.args, "--persist-config"])
+  assert.notEqual(installed.overlayHash, baseline.overlayHash)
+  assert.deepEqual(JSON.parse(read(config)).sidebarLinks, links)
+  assert.equal((await build(f.options)).skipped, true)
+  const html = () => read(path.join(f.frontend, "index.html"))
+  const emitted = () => JSON.parse(decodeURIComponent(html().match(/data-t3dio-sidebar-links="([^"]+)"/)[1]))
+  assert.deepEqual(emitted(), links)
+  assert(!html().includes(links[0].label))
+  assert(!read(path.join(f.frontend, ".t3dio-build.json")).includes(links[0].url))
+  assert.equal(read(path.join(f.previous, "index.html")), original)
+  configure(links.slice(1))
+  assert.equal((await build({ ...f.options, deferRuntime: true })).deferred, true)
+  assert.deepEqual(emitted(), links)
+  assert.equal((await build(f.options)).changed, true)
+  assert.deepEqual(emitted(), links.slice(1))
+  await build({ ...f.options, focus: false })
+  assert.match(html(), /data-t3dio-sidebar-only="true"/)
+  assert.match(html(), /data-t3dio-typography-only="true"/)
+  assert.deepEqual(emitted(), links.slice(1))
+  configure([])
+  assert.equal((await build(f.options)).overlayHash, baseline.overlayHash)
+  assert.equal(html(), original)
+})
+
+test("invalid sidebarLinks stop publication without overwriting config or the last good frontend", async t => {
+  const f = setup(t)
+  await build(f.options)
+  const config = path.join(f.stateDir, "config.json")
+  const valid = { label: "Local Tool", url: "http://127.0.0.1:41234" }
+  const before = read(path.join(f.frontend, "index.html"))
+  for (const sidebarLinks of [
+    null, {}, [null], [{ ...valid, label: "  " }], [{ ...valid, label: "x".repeat(61) }],
+    ...["javascript:void(0)", "file:///tmp/file", "data:text/plain,test", "http://example.test",
+      "http://localhost.example.test", "http://127.1", "http://localhost:bad", "https:/invalid", "invalid", 42]
+      .map(url => [valid, { ...valid, url }]),
+  ]) {
+    const bytes = JSON.stringify({ product: "t3code-dio", typography: true, focus: true, sidebarLinks })
+    fs.writeFileSync(config, bytes)
+    await assert.rejects(build({ ...f.options, persistConfig: true }), /sidebarLinks/)
+    assert.equal(read(config), bytes)
+    assert.equal(read(path.join(f.frontend, "index.html")), before)
+    assert(!fs.existsSync(f.previous))
+  }
+})
+
 test("source, overlay and force trigger builds, retaining exactly the previous promotion", async t => {
   const f = setup(t)
   const first = await build(f.options)

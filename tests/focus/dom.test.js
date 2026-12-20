@@ -72,6 +72,12 @@ class FakeElement {
     this.children.push(child);
     return child;
   }
+  after(child) {
+    child.remove();
+    child.parentElement = this.parentElement;
+    const siblings = this.parentElement.children;
+    siblings.splice(siblings.indexOf(this) + 1, 0, child);
+  }
   prepend(child) {
     if (child.parentElement) child.remove();
     child.parentElement = this;
@@ -457,7 +463,13 @@ function createHarness(initialUrl, initialStore = {}, options = {}) {
   if (options.onSettingsChange) sandbox.window.addEventListener("t3dio:settings-changed", options.onSettingsChange);
   sandbox.globalThis = sandbox;
 
+  doc.currentScript = doc.createElement("script");
+  if (options.sidebarLinks !== undefined) {
+    doc.currentScript.dataset.t3dioSidebarLinks = encodeURIComponent(JSON.stringify(options.sidebarLinks));
+  }
+  if (options.sidebarOnly) doc.currentScript.dataset.t3dioSidebarOnly = "true";
   vm.runInNewContext(instrumentFocus(), sandbox);
+  doc.currentScript = null;
 
   return {
     sandbox,
@@ -1094,6 +1106,120 @@ test("Dio Mode has one trigger, keyboard popover, rail actions, fallback and thr
   api.syncNow();
   assert.equal(find("header-controls").hidden, true);
   assert.equal(popover.hidden, true);
+});
+
+const localTool = { label: "Local Tool", url: "http://127.0.0.1:41234" };
+const linkSelector = '[data-t3focus-control="sidebar-link"]';
+
+test("sidebar links leave no extra nodes without a valid configuration", async () => {
+  for (const sidebarLinks of [undefined, [], [{ ...localTool, url: "javascript:void(0)" }], [{ ...localTool, label: " " }]]) {
+    const h = createHarness("t3code://app/#/local/a", {}, { desktop: true, sidebarLinks });
+    await new Promise(setImmediate);
+    assert.equal(h.rail.childElementCount, 2);
+    assert.ok(h.railCard.nextElementSibling === null);
+  }
+});
+
+test("sidebar links follow the visible rail independently of Dio Mode and send only the configured URL", async () => {
+  const docs = { label: "Docs", url: "https://example.test/guide#start" };
+  const h = createHarness("t3code://app/#/local/a", {}, { desktop: true, sidebarLinks: [localTool, docs] });
+  const calls = [];
+  h.sandbox.window.desktopBridge = { openExternal(...args) { calls.push(args); return true; } };
+  await new Promise(setImmediate);
+  const api = h.sandbox.__t3focusContent;
+  const [tool, guide] = h.rail.querySelectorAll(linkSelector);
+  assert.ok(tool && guide);
+  assert.ok(h.railCard.nextElementSibling === tool.parentElement);
+  assert.equal(tool.tagName, "BUTTON");
+  assert.equal(tool.textContent, localTool.label);
+  assert.equal(tool.getAttribute("aria-label"), "Opens Local Tool in your default browser.");
+  assert.equal(tool.dataset.t3dioUi, "true");
+  assert.equal(tool.dataset.t3focusUi, "true");
+  tool.dispatch("click");
+  await api.saveSettings({ showRailCard: false, hideWork: false });
+  api.syncNow();
+  assert.equal(h.railCard.hidden, true);
+  assert.ok(h.nativeCard.nextElementSibling === tool.parentElement);
+  guide.dispatch("click");
+  assert.deepEqual(calls, [[localTool.url], [docs.url]]);
+  h.rail.remove();
+  api.syncNow();
+  assert.ok(h.doc.querySelector(linkSelector) === null);
+  const nextRail = h.rail.cloneNode(false);
+  nextRail.appendChild(h.nativeCard);
+  h.mainColumn.appendChild(nextRail);
+  h.sandbox.location.href = "t3code://app/#/local/b";
+  await api.saveSettings({ showRailCard: true });
+  api.syncNow();
+  api.syncNow();
+  assert.ok(h.nativeCard.nextElementSibling === h.railCard);
+  assert.equal(nextRail.querySelectorAll(linkSelector).length, 2);
+  assert.ok(h.railCard.nextElementSibling === nextRail.querySelector(linkSelector).parentElement);
+});
+
+test("sidebar links guard pending dispatches and recover from refusal, rejection and exceptions", async () => {
+  const h = createHarness("t3code://app/#/local/a", {}, { desktop: true, sidebarLinks: [localTool] });
+  const copied = [];
+  h.sandbox.navigator = { clipboard: { async writeText(value) { copied.push(value); } } };
+  let release, calls = 0;
+  const bridge = h.sandbox.window.desktopBridge = {
+    openExternal() { calls++; return new Promise(resolve => { release = resolve; }); },
+  };
+  await new Promise(setImmediate);
+  const tool = h.rail.querySelector(linkSelector);
+  assert.ok(tool);
+  const action = label => tool.nextElementSibling.querySelectorAll("button").find(button => button.textContent === label);
+  tool.dispatch("click");
+  tool.dispatch("click");
+  assert.equal(calls, 1);
+  release(false);
+  await new Promise(setImmediate);
+  assert.ok(h.doc.activeElement === tool);
+  assert.ok(action("Copy local address"));
+  action("Try again").dispatch("click");
+  assert.equal(calls, 2);
+  release(true);
+  await new Promise(setImmediate);
+  assert.ok(tool.nextElementSibling === null);
+  bridge.openExternal = async () => { throw Error("unavailable"); };
+  tool.dispatch("click");
+  await new Promise(setImmediate);
+  const clipboard = h.sandbox.navigator.clipboard;
+  const write = clipboard.writeText;
+  clipboard.writeText = async () => { throw Error("denied"); };
+  action("Copy local address").dispatch("click");
+  await new Promise(setImmediate);
+  assert.match(tool.nextElementSibling.textContent, /copy the address/);
+  clipboard.writeText = write;
+  action("Copy local address").dispatch("click");
+  await new Promise(setImmediate);
+  assert.deepEqual(copied, [localTool.url]);
+  assert.ok(tool.nextElementSibling === null);
+  bridge.openExternal = () => { throw Error("unavailable"); };
+  tool.dispatch("click");
+  await new Promise(setImmediate);
+  bridge.openExternal = () => new Promise(resolve => { release = resolve; });
+  action("Try again").dispatch("click");
+  tool.nextElementSibling.querySelector('[aria-label="Dismiss"]').dispatch("click");
+  release(false);
+  await new Promise(setImmediate);
+  assert.ok(tool.nextElementSibling === null);
+  assert.ok(h.doc.activeElement === tool);
+});
+
+test("sidebar links use the browser fallback without activating disabled reading controls", async () => {
+  const h = createHarness("https://example.test/local/a", {}, { desktop: true, sidebarOnly: true, sidebarLinks: [localTool] });
+  const calls = [];
+  h.sandbox.window.open = (...args) => { calls.push(args); return null; }; // noopener can return null on success
+  await new Promise(setImmediate);
+  assert.ok(h.railCard === null);
+  assert.ok(h.doc.querySelector('[data-t3focus-control="trigger"]') === null);
+  assert.equal(h.doc.documentElement.dataset.t3focusHideWork, undefined);
+  const tool = h.nativeCard.nextElementSibling.querySelector(linkSelector);
+  tool.dispatch("click");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [[localTool.url, "_blank", "noopener,noreferrer"]]);
+  assert.ok(tool.nextElementSibling === null);
 });
 
 test("Dio Mode defaults to English, follows fa RTL, and falls back cleanly", async () => {

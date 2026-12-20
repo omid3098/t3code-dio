@@ -81,6 +81,26 @@
     return protocol === "t3code:" || protocol === "t3code-dev:";
   }
 
+  function normalizeSidebarLinks(links) {
+    if (!Array.isArray(links)) throw new Error("config.json sidebarLinks must be an array");
+    return links.map((entry, index) => {
+      const field = "config.json sidebarLinks[" + index + "]";
+      const label = typeof entry?.label === "string" ? entry.label.trim() : "";
+      if (!hasVisibleText(label) || [...label].length > 60 || /\p{Cc}/u.test(label)) {
+        throw new Error(field + ".label must contain 1 to 60 characters on one line");
+      }
+      const url = entry?.url;
+      const invalid = () => new Error(field + ".url must be an absolute HTTPS URL or HTTP on localhost, 127.0.0.1 or [::1], without credentials");
+      if (typeof url !== "string" || !/^https?:\/\/[^/?#]/i.test(url) || /[\s\\\p{Cc}]/u.test(url)) throw invalid();
+      let parsed;
+      try { parsed = new URL(url); } catch { throw invalid(); }
+      // URL normalizes shorthand IPv4 addresses. Accept only the explicit loopback names.
+      if (parsed.username || parsed.password || (parsed.protocol === "http:" &&
+          !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(url))) throw invalid();
+      return { label, url };
+    });
+  }
+
   function isSupportedT3Url(url) {
     if (typeof url !== "string" || !url) return false;
     try {
@@ -463,6 +483,7 @@
     ALLOWED_ORIGINS,
     isWorkRowKind,
     isSupportedT3Url,
+    normalizeSidebarLinks,
     parseThreadIdFromUrl,
     getThreadReadStorageKey,
     parseThreadIdFromReadStorageKey,

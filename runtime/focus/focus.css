@@ -76,6 +76,7 @@ html[data-t3focus-hide-work="true"]
 .t3focus-header-group,
 .t3focus-popover,
 .t3focus-rail-card,
+.t3focus-sidebar-links,
 .t3focus-read-btn,
 .t3focus-collapse-btn,
 .t3focus-inline-meta {
@@ -109,6 +110,7 @@ html[lang^="fa"] [data-t3dio-ui] button {
 
 .t3focus-header-group button,
 .t3focus-popover button,
+.t3focus-sidebar-links button,
 .t3focus-rail-card button {
   box-sizing: border-box;
   font: inherit;
@@ -123,6 +125,7 @@ html[lang^="fa"] [data-t3dio-ui] button {
 .t3focus-header-group svg,
 .t3focus-popover svg,
 .t3focus-rail-card svg,
+.t3focus-sidebar-links svg,
 .t3focus-read-btn svg,
 .t3focus-collapse-btn svg {
   width: 14px;
@@ -138,6 +141,7 @@ html[lang^="fa"] [data-t3dio-ui] button {
 
 .t3focus-header-group button:hover,
 .t3focus-popover button:hover,
+.t3focus-sidebar-links button:hover,
 .t3focus-rail-card button:hover {
   background: var(--secondary, rgba(128, 128, 128, 0.14));
 }
@@ -145,6 +149,7 @@ html[lang^="fa"] [data-t3dio-ui] button {
 .t3focus-header-group button:focus-visible,
 .t3focus-popover button:focus-visible,
 .t3focus-rail-card button:focus-visible,
+.t3focus-sidebar-links button:focus-visible,
 .t3focus-read-btn:focus-visible,
 .t3focus-collapse-btn:focus-visible {
   outline: 2px solid var(--ring, var(--foreground, currentColor));
@@ -300,13 +305,13 @@ html[lang^="fa"] [data-t3focus-ui]:not([dir="ltr"]) [aria-checked="true"] .t3foc
   flex: none;
 }
 
-aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden])) {
+aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden]), > .t3focus-sidebar-links) {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden])) > [data-thread-details-card] {
+aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden]), > .t3focus-sidebar-links) > [data-thread-details-card] {
   min-height: 0;
   flex-shrink: 1;
 }
@@ -320,6 +325,56 @@ aside[data-thread-details-panel="inline"]:has(> [data-t3f-rail-card]:not([hidden
   color: var(--foreground, inherit);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.t3focus-sidebar-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.t3focus-sidebar-links > .t3focus-action {
+  padding: 8px 12px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 12px;
+  background: var(--card, transparent);
+  font-weight: 500;
+}
+
+.t3focus-sidebar-links [data-t3focus-part="label"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t3focus-sidebar-links svg {
+  order: 1;
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-link-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 0 4px 4px;
+  color: var(--muted-foreground, inherit);
+}
+
+.t3focus-link-recovery [role="alert"] {
+  flex: 1 1 calc(100% - 32px);
+  padding-inline-start: 8px;
+}
+
+.t3focus-link-recovery button {
+  width: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+}
+
+.t3focus-link-recovery [data-t3focus-part="label"] {
+  display: none;
 }
 
 .t3focus-rail-heading {

@@ -19,6 +19,9 @@
     '[data-side-chat-pane], [data-testid="side-thread-pane"]';
   const RAIL_CARD_SELECTOR = '[data-t3dio-ui="true"][data-t3focus-control="rail-card"]';
   const FOCUS_SWITCHES = ["hideWork", "dimRead", "collapseRead", "showRailCard"];
+  const sidebarOnly = document.currentScript?.dataset.t3dioSidebarOnly === "true";
+  const sidebarLinks = readSidebarLinks(document.currentScript?.dataset.t3dioSidebarLinks);
+  let linkStack = null;
 
   let settings = Core.normalizeSettings(null);
   let settingsVersion = 0;
@@ -231,6 +234,10 @@
       add("path", { d: "m18 15-6-6-6 6" });
     } else if (kind === "more") {
       for (const cx of [5, 12, 19]) add("circle", { cx, cy: 12, r: 1 });
+    } else if (kind === "external-link") {
+      add("path", { d: "M15 3h6v6M21 3l-9 9M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" });
+    } else if (kind === "close") {
+      add("path", { d: "M6 6l12 12M18 6 6 18" });
     }
     return svg;
   }
@@ -1128,19 +1135,115 @@
     setPopoverOpen(!popoverOpen);
   }
 
-  function ensureRailCard() {
-    let card = document.querySelector(RAIL_CARD_SELECTOR);
-    let nativeCard = null;
-    for (const panel of document.querySelectorAll('aside[data-thread-details-panel="inline"]')) {
-      if (panel.closest(SIDE_PANE_SELECTOR)) continue;
-      if (panel.getClientRects && panel.getClientRects().length === 0) continue;
-      nativeCard = panel.querySelector(':scope > [data-thread-details-card]');
-      if (nativeCard) break;
+  function readSidebarLinks(data) {
+    if (!data) return [];
+    try {
+      return Core.normalizeSidebarLinks(JSON.parse(decodeURIComponent(data)));
+    } catch {
+      return []; // A damaged script attribute must not disable the reading controls.
     }
+  }
+
+  function createSidebarLink({ label, url }) {
+    const button = actionButton("sidebar-link", "external-link", openLink);
+    button.setAttribute("aria-label", `Opens ${label} in your default browser.`);
+    const caption = button.querySelector('[data-t3focus-part="label"]');
+    caption.setAttribute("dir", "auto");
+    caption.textContent = label;
+    let recovery = null;
+    let pending = false;
+
+    function dismiss() {
+      recovery?.remove();
+      recovery = null;
+      button.focus();
+    }
+
+    function showFailure(message) {
+      if (!recovery) {
+        recovery = uiElement("div", "link-recovery", "t3focus-link-recovery");
+        const status = document.createElement("span");
+        status.setAttribute("role", "alert");
+        recovery.appendChild(status);
+        const close = actionButton("dismiss-link-error", "close", dismiss);
+        close.setAttribute("aria-label", "Dismiss");
+        recovery.appendChild(close);
+        const retry = actionButton("retry-link", null, openLink);
+        retry.textContent = "Try again";
+        recovery.appendChild(retry);
+        const copy = actionButton("copy-link", null, copyAddress);
+        copy.textContent = "Copy local address";
+        recovery.appendChild(copy);
+        button.after(recovery);
+      }
+      recovery.querySelector('[role="alert"]').textContent = message;
+      button.focus();
+    }
+
+    function copyAddress() {
+      return dispatch(() => navigator.clipboard.writeText(url), "Couldn’t copy the address.");
+    }
+
+    function openLink() {
+      return dispatch(() => {
+        const bridge = window.desktopBridge;
+        return typeof bridge?.openExternal === "function"
+          ? bridge.openExternal(url)
+          : window.open(url, "_blank", "noopener,noreferrer");
+      }, "Couldn’t open the link.");
+    }
+
+    async function dispatch(operation, failure) {
+      if (pending) return;
+      pending = true;
+      const previous = recovery;
+      button.setAttribute("aria-busy", "true");
+      let success;
+      try {
+        // A successful noopener window.open can return null.
+        success = (await operation()) !== false;
+      } catch {
+        success = false;
+      } finally {
+        pending = false;
+        button.removeAttribute("aria-busy");
+      }
+      if (recovery !== previous) return; // Dismissed during a retry.
+      if (!success) showFailure(failure);
+      else if (recovery) dismiss();
+    }
+    return button;
+  }
+
+  function syncSidebarLinks(anchor) {
+    if (!sidebarLinks.length) return;
+    if (!anchor) {
+      linkStack?.remove();
+      return;
+    }
+    if (!linkStack) {
+      linkStack = uiElement("div", "sidebar-links", "t3focus-sidebar-links");
+      for (const link of sidebarLinks) linkStack.appendChild(createSidebarLink(link));
+    }
+    if (anchor.nextElementSibling !== linkStack) anchor.after(linkStack);
+  }
+
+  function findNativeRailCard() {
+    for (const panel of document.querySelectorAll('aside[data-thread-details-panel="inline"]')) {
+      if (panel.hidden || panel.closest(SIDE_PANE_SELECTOR)) continue;
+      if (panel.getClientRects && panel.getClientRects().length === 0) continue;
+      const nativeCard = panel.querySelector(':scope > [data-thread-details-card]');
+      if (nativeCard) return nativeCard;
+    }
+    return null;
+  }
+
+  function ensureRailCard(nativeCard) {
+    let card = document.querySelector(RAIL_CARD_SELECTOR);
     const visible = Boolean(currentThreadId && settings.showRailCard && nativeCard);
     if (!visible) {
       if (card) card.hidden = true;
-      return false;
+      return null;
     }
     if (!card) {
       card = uiElement("section", "rail-card", "t3focus-rail-card");
@@ -1161,22 +1264,21 @@
       card.appendChild(makeQuickActions("unread-group"));
     }
     // T3 owns the native card. Add a sibling, never wrap or move React's nodes.
-    if (card.parentElement !== nativeCard.parentElement || nativeCard.nextElementSibling !== card) {
-      nativeCard.parentElement.appendChild(card);
-    }
+    if (nativeCard.nextElementSibling !== card) nativeCard.after(card);
     card.hidden = false;
-    return true;
+    return card;
   }
 
   function updateHeaderControls(summary, workRowCount) {
     const group = ensureHeaderControls();
-    const railVisible = ensureRailCard();
+    const nativeCard = findNativeRailCard();
+    const card = ensureRailCard(nativeCard);
+    syncSidebarLinks(card ?? nativeCard);
     if (!group) return;
     group.hidden = !currentThreadId;
     if (!currentThreadId) popoverOpen = false;
     const direction = getLocale() === "fa" ? "rtl" : "ltr";
     const hasUnread = Boolean(currentThreadId && summary.unreadCount > 0);
-    const card = document.querySelector(RAIL_CARD_SELECTOR);
     for (const root of [group, card].filter(Boolean)) root.setAttribute("dir", direction);
     const trigger = group.querySelector('[data-t3focus-control="trigger"]');
     trigger.setAttribute("aria-expanded", String(popoverOpen));
@@ -1192,7 +1294,7 @@
       btn.setAttribute("aria-checked", String(settings[key]));
       setText(btn.querySelector('[data-t3focus-part="label"]'), text(key));
     }
-    group.querySelector('[data-t3focus-control="fallback-actions"]').hidden = railVisible || !hasUnread;
+    group.querySelector('[data-t3focus-control="fallback-actions"]').hidden = Boolean(card) || !hasUnread;
     for (const root of [group, card].filter(Boolean)) {
       for (const btn of root.querySelectorAll('[data-t3focus-control="jump-unread"]')) {
         setText(btn.querySelector('[data-t3focus-part="label"]'), text("unread"));
@@ -1240,6 +1342,10 @@
   function syncNow() {
     if (syncRafId !== null) cancelAnimationFrame(syncRafId);
     syncRafId = null;
+    if (sidebarOnly) {
+      syncSidebarLinks(findNativeRailCard());
+      return;
+    }
     if (batchRafId !== null) {
       cancelAnimationFrame(batchRafId);
       batchRafId = null;
@@ -1335,7 +1441,7 @@
         }
         if (relevant) break;
       }
-      if (relevant || location.href !== currentHref) {
+      if (relevant || (!sidebarOnly && location.href !== currentHref)) {
         scheduleSync();
       }
     });
@@ -1344,7 +1450,7 @@
       characterData: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["lang", "class", "hidden", "style", "href", "aria-current", "aria-label", "data-sidebar-row", "data-thread-details-panel", "data-approval-detail", "data-v2-item-type", "data-work-entry-id", "data-timeline-root", "data-timeline-row-id", "data-message-id", "data-side-chat-pane", "data-testid"],
+      attributeFilter: ["lang", "class", "hidden", "style", "href", "aria-current", "aria-label", "data-sidebar-row", "data-thread-details-panel", "data-thread-details-card", "data-approval-detail", "data-v2-item-type", "data-work-entry-id", "data-timeline-root", "data-timeline-row-id", "data-message-id", "data-side-chat-pane", "data-testid"],
     });
   }
 
@@ -1799,6 +1905,12 @@
   }
 
   async function init() {
+    if (sidebarOnly) {
+      window.addEventListener("resize", scheduleSync);
+      startObserver();
+      syncNow();
+      return;
+    }
     registerListeners();
 
     const startVersion = settingsVersion;
