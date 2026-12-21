@@ -27,7 +27,7 @@
         "http://localhost:3773/*",
         "http://127.0.0.1:3773/*"
       ],
-      "js": ["focus/timeline-key.js"],
+      "js": ["focus/sidebar-state.js", "focus/timeline-key.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
@@ -36,9 +36,9 @@
         "http://localhost:3773/*",
         "http://127.0.0.1:3773/*"
       ],
-      "js": ["focus/core.js", "focus/focus.js"],
+      "js": ["focus/core.js", "focus/sidebar.js", "focus/focus.js"],
       "world": "ISOLATED",
-      "css": ["fonts/vazirmatn.css", "focus/focus.css"],
+      "css": ["fonts/vazirmatn.css", "focus/focus.css", "focus/sidebar.css"],
       "run_at": "document_start"
     }
   ],

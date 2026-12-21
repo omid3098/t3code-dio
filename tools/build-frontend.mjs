@@ -315,7 +315,7 @@ function overlay(repoRoot, modules, sidebarLinks) {
   if (modules.typography) names.push("typography/typography.css", "typography/typography.js")
   const linksData = sidebarLinks?.length ? encodeURIComponent(JSON.stringify(sidebarLinks)) : ""
   if (modules.focus || linksData) names.push("focus/focus.css", "focus/core.js")
-  if (modules.focus) names.push("focus/timeline-key.js")
+  if (modules.focus) names.push("focus/sidebar.css", "focus/sidebar-state.js", "focus/timeline-key.js", "focus/sidebar.js")
   if (modules.focus || linksData) names.push("focus/focus.js")
   const runtime = path.join(repoRoot, "runtime")
   const hash = createHash("sha256")

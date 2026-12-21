@@ -11,6 +11,7 @@
     dimRead: true,
     collapseRead: true,
     showRailCard: true,
+    sidebarStatus: true,
     persianTypography: true,
   });
 
@@ -234,6 +235,10 @@
         typeof src.showRailCard === "boolean"
           ? src.showRailCard
           : DEFAULT_SETTINGS.showRailCard,
+      sidebarStatus:
+        typeof src.sidebarStatus === "boolean"
+          ? src.sidebarStatus
+          : DEFAULT_SETTINGS.sidebarStatus,
       persianTypography:
         typeof src.persianTypography === "boolean"
           ? src.persianTypography

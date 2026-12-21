@@ -1,0 +1,264 @@
+/* T3 owns row backgrounds, indentation, and height. Reserve a place in
+   its existing flex slot, ahead of the native actions. */
+[data-t3dio-status] {
+  container: dio-row / inline-size;
+}
+
+div[data-t3dio-status="running"].opacity-70 {
+  opacity: 1;
+}
+
+[data-t3dio-status] span.text-start {
+  min-width: 0;
+  color: var(--sidebar-foreground);
+  font-weight: 500;
+}
+
+[data-t3dio-status="attention"] span.text-start { font-weight: 700; }
+[data-t3dio-status="done"] span.text-start { font-weight: 650; }
+
+:is([data-t3dio-status="idle"],[data-t3dio-status="background"],[data-t3dio-status="standby"]) span.text-start {
+  font-weight: 400;
+}
+
+[data-t3dio-status="running"] {
+  --dio-title-opacity: .9;
+  --dio-glyph-opacity: .8;
+}
+
+:is([data-t3dio-status="background"],[data-t3dio-status="standby"]) {
+  --dio-title-opacity: .84;
+  --dio-glyph-opacity: .78;
+}
+
+/* Mix against the opaque sidebar, even where T3 paints a translucent group tint. */
+div[data-t3dio-status="idle"] {
+  --dio-title-mix: 66%;
+  --dio-meta-mix: 64%;
+  --dio-active-meta-mix: 86%;
+  --dio-glyph-opacity: .55;
+  --dio-glyph-filter: grayscale(1);
+  --dio-badge-bg: #e0e6ec;
+  --dio-badge-fg: #394858;
+}
+
+html.dark div[data-t3dio-status="idle"] {
+  --dio-title-mix: 56%;
+  --dio-meta-mix: 54%;
+  --dio-active-meta-mix: 82%;
+  --dio-badge-bg: #3b4756;
+  --dio-badge-fg: #cad3de;
+}
+
+li[data-thread-item].isolate > div[data-t3dio-status="idle"] {
+  --dio-title-mix: 70%;
+  --dio-meta-mix: 68%;
+}
+
+html.dark li[data-thread-item].isolate > div[data-t3dio-status="idle"] {
+  --dio-title-mix: 67%;
+  --dio-meta-mix: 65%;
+}
+
+div[data-t3dio-status="idle"]:not(:hover,:focus-within,[aria-current="page"],.bg-sidebar-row-selected) {
+  --dio-idle-meta: var(--dio-meta-mix);
+
+  & span.text-start {
+    color: color-mix(in srgb, var(--sidebar-foreground) var(--dio-title-mix), var(--sidebar));
+  }
+
+  & .isolate > span[aria-hidden="true"] {
+    background: var(--dio-badge-bg) !important;
+    color: var(--dio-badge-fg) !important;
+  }
+}
+
+/* Let T3 hide the timestamp when it swaps in Snooze and Settle. */
+div[data-t3dio-status="idle"] :is(.text-secondary-label,.text-icon-muted) {
+  color: color-mix(in srgb, var(--sidebar-foreground) var(--dio-idle-meta, var(--dio-active-meta-mix)), var(--sidebar));
+}
+
+div[data-t3dio-status]:not(:hover,:focus-within,[aria-current="page"],.bg-sidebar-row-selected) span.text-start {
+  opacity: var(--dio-title-opacity, 1);
+}
+
+/* Fade the glyphs individually so the provider's monogram stays opaque. */
+div:is([data-t3dio-status="idle"],[data-t3dio-status="running"],[data-t3dio-status="background"],
+  [data-t3dio-status="standby"]):not(:hover,:focus-within,[aria-current="page"],.bg-sidebar-row-selected)
+  :is([data-slot^="project-"],span.isolate > svg) {
+  opacity: var(--dio-glyph-opacity);
+  filter: var(--dio-glyph-filter, none);
+}
+
+[data-t3dio-indicator] {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  gap: 4px;
+  height: 20px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font: 550 12px/1 var(--font-sans, system-ui);
+  color-scheme: light;
+  color: light-dark(#555866, #b6bbca);
+}
+
+html.dark [data-t3dio-indicator] {
+  color-scheme: dark;
+}
+
+[data-t3dio-indicator] > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:is([data-t3dio-indicator="attention"],[data-t3dio-indicator="done"],[data-t3dio-indicator="running"],
+  [data-t3dio-indicator="woke"],[data-t3dio-indicator="failed"],[data-t3dio-indicator="limited"]) {
+  padding: 0 6px;
+}
+
+[data-t3dio-indicator="attention"] {
+  font-weight: 700;
+  color: light-dark(#fff, #382000);
+  background: light-dark(#983b06, #ffbf47);
+}
+
+[data-t3dio-indicator="done"] {
+  font-weight: 650;
+  color: light-dark(#fff, #073322);
+  background: light-dark(#076942, #6edba8);
+}
+
+[data-t3dio-indicator="done"] > svg { stroke-width: 3; }
+
+[data-t3dio-indicator="running"] {
+  color: light-dark(#0f4784, #bddfff);
+  background: light-dark(#dfedff, #1e4269);
+  box-shadow: inset 0 0 0 1px light-dark(#92b8e2, #4978a7);
+}
+
+:is([data-t3dio-indicator="background"],[data-t3dio-indicator="standby"]) {
+  font-weight: 500;
+  color: light-dark(#264e76, #b2ceea);
+}
+
+[data-t3dio-indicator="woke"] {
+  font-weight: 500;
+  color: light-dark(#603c96, #d8c8ff);
+  background: light-dark(#f1ebff, #37304f);
+  box-shadow: inset 0 0 0 1px light-dark(#bba5db, #78649e);
+}
+
+[data-t3dio-indicator="failed"] {
+  font-weight: 500;
+  color: light-dark(#9d243b, #ffbbc3);
+  background: light-dark(#ffecef, #502b39);
+  box-shadow: inset 0 0 0 1px light-dark(#dfa0ab, #a25368);
+}
+
+[data-t3dio-indicator="limited"] {
+  font-weight: 500;
+  color: light-dark(#394860, #cdd4e1);
+  background: light-dark(#e6ecf5, #344050);
+  box-shadow: inset 0 0 0 1px light-dark(#9daec4, #667589);
+}
+
+.t3dio-elapsed {
+  color: color-mix(in srgb, currentColor 82%, transparent);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Only thread rows move. Collapsed groups use the same chip on a button. */
+div[data-t3dio-status="running"]::after {
+  --dio-sweep-rgb: 31 102 192;
+  --dio-sweep-shoulder: .14;
+  --dio-sweep-peak: .34;
+  --dio-sweep-static: .18;
+  content: "";
+  position: absolute;
+  inset-inline: 10px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 12;
+  background: linear-gradient(90deg, transparent 0% 44%,
+    rgb(var(--dio-sweep-rgb) / var(--dio-sweep-shoulder)) 47%,
+    rgb(var(--dio-sweep-rgb) / var(--dio-sweep-peak)) 50%,
+    rgb(var(--dio-sweep-rgb) / var(--dio-sweep-shoulder)) 53%, transparent 56% 100%);
+  background-size: 250% 100%;
+  animation: t3dio-sweep 5.6s linear infinite;
+}
+
+html.dark div[data-t3dio-status="running"]::after {
+  --dio-sweep-rgb: 126 190 255;
+  --dio-sweep-shoulder: .18;
+  --dio-sweep-peak: .42;
+  --dio-sweep-static: .22;
+}
+
+li[data-thread-item]:nth-of-type(4n+2) > div[data-t3dio-status="running"]::after { animation-delay: -1.4s; }
+li[data-thread-item]:nth-of-type(4n+3) > div[data-t3dio-status="running"]::after { animation-delay: -2.8s; }
+li[data-thread-item]:nth-of-type(4n) > div[data-t3dio-status="running"]::after { animation-delay: -4.2s; }
+
+@keyframes t3dio-sweep {
+  0% { background-position: 100% 50%; }
+  68%, 100% { background-position: 0% 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  div[data-t3dio-status="running"]::after {
+    animation: none;
+    background: rgb(var(--dio-sweep-rgb) / var(--dio-sweep-static));
+  }
+}
+
+/* Keep native content mounted for React and for an exact rollback. */
+[data-t3dio-indicator] + span.tabular-nums {
+  display: none;
+}
+
+div[data-t3dio-status]:is(:hover,:focus-within) .relative.ml-auto > [data-t3dio-indicator] + span + :is(span,button),
+div[data-t3dio-status] .relative.ml-auto > [data-t3dio-indicator] + span + :is(.opacity-100,:has([aria-expanded="true"])) {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  margin-inline-start: 4px;
+}
+
+div[data-t3dio-status] .relative.ml-auto > [data-t3dio-indicator] + span + :is(span,button) {
+  transition: none;
+}
+
+@media not (any-pointer: coarse) {
+  li:is(:hover,:focus-within,:has([data-sidebar-action-for][aria-expanded="true"]),:has(> .opacity-100))
+    > button[data-t3dio-status] > [data-t3dio-indicator] {
+    margin-inline-end: 26px;
+  }
+}
+
+/* Fit the title first. At narrower widths sacrifice elapsed time, then
+   the label while the actions share this line. */
+@container dio-row (width < 340px) {
+  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) .relative.ml-auto .t3dio-elapsed {
+    display: none;
+  }
+}
+@container dio-row (width < 310px) {
+  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) .relative.ml-auto > [data-t3dio-indicator] > span,
+  span:has(> .opacity-100) > [data-t3dio-indicator] > span { display: none; }
+}
+@container dio-row (width < 245px) {
+  [data-t3dio-indicator] > .t3dio-elapsed { display: none; }
+}
+@container dio-row (width < 195px) {
+  [data-t3dio-indicator] > span { display: none; }
+}

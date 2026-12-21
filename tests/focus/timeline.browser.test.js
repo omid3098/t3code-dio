@@ -3,26 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile, spawn } = require("node:child_process");
-const { EventEmitter, once } = require("node:events");
+const { execFile } = require("node:child_process");
+const { once } = require("node:events");
 const { createServer } = require("node:http");
 const { promisify } = require("node:util");
 const { source, instrumentFocus } = require("./runtime-fixture.cjs");
-
-function chromeExecutable() {
-  const chromeRoot = process.env.ProgramW6432 || process.env.ProgramFiles;
-  const edgeRoot = process.env["ProgramFiles(x86)"];
-  const chrome = [process.env.CHROME_PATH,
-    chromeRoot && path.join(chromeRoot, "Google", "Chrome", "Application", "chrome.exe"),
-    edgeRoot && path.join(edgeRoot, "Microsoft", "Edge", "Application", "msedge.exe"),
-    "/usr/bin/chromium", "/usr/bin/google-chrome",
-  ].find((file) => file && fs.existsSync(file));
-  assert.ok(chrome, "Install Chromium or set CHROME_PATH for the layout regression");
-  return chrome;
-}
-
-const headlessArgs = ["--headless=new", "--no-sandbox", "--disable-gpu",
-  "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking"];
+const { chromeExecutable, headlessArgs, loadExtensionPage } = require("./browser-fixture.cjs");
 
 test("headless Chromium collapses main work and read replies while preserving side-pane rows and approval actions", async (t) => {
   const chrome = chromeExecutable();
@@ -154,8 +140,9 @@ test("headless Chromium collapses main work and read replies while preserving si
         trigger.click();
         check(!popover.hidden && document.activeElement.getAttribute("role") === "switch", "popover must focus its first switch");
         const switches = popover.querySelectorAll('.t3focus-switch-row[role="switch"]');
-        const typographySwitch = switches[4];
-        check(switches.length === 5 && typographySwitch.textContent === "Persian typography", "missing fifth switch");
+        const typographySwitch = switches[5];
+        check(switches.length === 6 && switches[4].textContent === "Sidebar status clarity", "missing sidebar switch");
+        check(typographySwitch.textContent === "Persian typography", "missing typography switch");
         check(typographySwitch.previousElementSibling.matches(".t3focus-divider"), "typography divider missing");
         const track = typographySwitch.querySelector(".t3focus-switch").getBoundingClientRect();
         check(track.width === 32 && track.height === 20, "typography track must match the other switches");
@@ -320,63 +307,13 @@ test("headless Chromium collapses main work and read replies while preserving si
 });
 
 test("headless Chromium reads the committed React thread through the isolated-world bridge on a reused timeline", { timeout: 20000 }, async (t) => {
-  const chrome = chromeExecutable();
-  const task = fs.mkdtempSync(path.join(os.tmpdir(), "t3focus-timeline-"));
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../../browser/manifest.json"), "utf8"));
-  const html = `<!doctype html><meta charset="utf-8">
+  const { evaluate, isolatedContext } = await loadExtensionPage(t, `<!doctype html><meta charset="utf-8">
     <aside><div data-sidebar-row="local:a" aria-current="page">Shared title</div>
     <div data-sidebar-row="local:b">Shared title</div></aside>
     <main data-chat-column><header data-chat-header><div><nav aria-label="Thread breadcrumb">
       <h2>Shared title</h2></nav></div></header>
     <div class="messages-timeline-scroll"></div></main>
-    <script>window.verifySwitch = ${verifyReusedTimeline.toString()};</script>`;
-  const server = createServer((request, response) => {
-    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
-  });
-  t.after(() => server.close());
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-
-  const browser = spawn(chrome, [...headlessArgs, `--user-data-dir=${path.join(task, "profile")}`,
-    "--remote-debugging-pipe", "about:blank",
-  ], { windowsHide: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-  const closed = new Promise((resolve) => browser.once("close", resolve));
-  t.after(async () => {
-    browser.kill();
-    await closed;
-  });
-  const events = new EventEmitter();
-  const send = connect(browser, ({ method, params }) => events.emit(method, params));
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const cdp = (method, params) => send(method, params, sessionId);
-  const evaluate = async (expression, contextId) => {
-    const response = await cdp("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true });
-    assert.ok(!response.exceptionDetails, response.exceptionDetails?.exception?.description);
-    return response.result.value;
-  };
-
-  let isolatedContext;
-  events.on("Runtime.executionContextCreated", ({ context }) => {
-    if (context.name === "Dio Mode fixture") isolatedContext = context.id;
-  });
-  await cdp("Runtime.enable");
-  await cdp("Page.enable");
-  for (const { world, js } of manifest.content_scripts) {
-    const isolated = world === "ISOLATED";
-    // DevTools creates the same window/DOM separation. Only the extension ID is needed to enable the bridge.
-    const runtimeId = isolated ? 'globalThis.chrome = { runtime: { id: "fixture" } };\n' : "";
-    await cdp("Page.addScriptToEvaluateOnNewDocument", {
-      source: runtimeId + js.map((file) => source(path.basename(file))).join("\n"),
-      ...(isolated && { worldName: "Dio Mode fixture" }),
-    });
-  }
-  const loaded = once(events, "Page.loadEventFired");
-  const navigation = await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/local/a` });
-  assert.equal(navigation.errorText, undefined);
-  await loaded;
-  assert.ok(isolatedContext, "Dio Mode must have its own script world");
-  assert.equal(await evaluate("typeof T3FocusCore"), "undefined");
+    <script>window.verifySwitch = ${verifyReusedTimeline.toString()};</script>`);
   const result = await evaluate("verifySwitch()");
   assert.equal(await evaluate('typeof T3FocusTimelineKey', isolatedContext), "undefined");
   assert.equal(await evaluate('Object.keys(document.querySelector(".messages-timeline-scroll")).includes("__reactFiber$fixture")', isolatedContext), false);
@@ -454,38 +391,4 @@ async function verifyReusedTimeline() {
     route("a");
     await render(a, "late-a");
   }
-}
-
-function connect(browser, onEvent) {
-  let nextId = 0;
-  let pending = "";
-  const commands = new Map();
-  browser.stdio[4].setEncoding("utf8").on("data", (chunk) => {
-    pending += chunk;
-    let end;
-    while ((end = pending.indexOf("\0")) !== -1) {
-      const message = JSON.parse(pending.slice(0, end));
-      pending = pending.slice(end + 1);
-      const command = commands.get(message.id);
-      if (command) {
-        commands.delete(message.id);
-        if (message.error) command.reject(new Error(message.error.message));
-        else command.resolve(message.result);
-      } else {
-        onEvent(message);
-      }
-    }
-  });
-  const fail = (error) => {
-    for (const { reject } of commands.values()) reject(error);
-    commands.clear();
-  };
-  browser.on("error", fail);
-  browser.on("exit", (code) => fail(new Error("Chromium exited: " + code)));
-  browser.stdio[3].on("error", fail);
-  return (method, params, sessionId) => new Promise((resolve, reject) => {
-    const id = ++nextId;
-    commands.set(id, { resolve, reject });
-    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
-  });
 }

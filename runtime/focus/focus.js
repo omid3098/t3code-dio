@@ -18,7 +18,7 @@
   const SIDE_PANE_SELECTOR =
     '[data-side-chat-pane], [data-testid="side-thread-pane"]';
   const RAIL_CARD_SELECTOR = '[data-t3dio-ui="true"][data-t3focus-control="rail-card"]';
-  const FOCUS_SWITCHES = ["hideWork", "dimRead", "collapseRead", "showRailCard"];
+  const FOCUS_SWITCHES = ["hideWork", "dimRead", "collapseRead", "showRailCard", "sidebarStatus"];
   const sidebarOnly = document.currentScript?.dataset.t3dioSidebarOnly === "true";
   const sidebarLinks = readSidebarLinks(document.currentScript?.dataset.t3dioSidebarLinks);
   let linkStack = null;
@@ -51,6 +51,7 @@
     en: {
       hideWork: "Hide work rows", dimRead: "Dim read messages", collapseRead: "Collapse read messages", showRailCard: "Show rail card",
       persianTypography: "Persian typography",
+      sidebarStatus: "Sidebar status clarity",
       hiddenWork: "Hidden work", workRows: "Work rows", unread: "Unread", markAll: "Mark all read",
       reset: "Reset read in this thread", markRead: "Mark read", read: "Read", markUnread: "Mark unread",
       expand: "Expand", collapse: "Collapse",
@@ -59,6 +60,7 @@
     fa: {
       hideWork: "مخفی کردن کارها", dimRead: "کم‌رنگ کردن پیام‌های خونده‌شده", collapseRead: "جمع کردن پیام‌های خونده‌شده", showRailCard: "نمایش کارت کناری",
       persianTypography: "تایپوگرافی فارسی",
+      sidebarStatus: "وضوح وضعیت سایدبار",
       hiddenWork: "کارهای مخفی", workRows: "کارها", unread: "خونده‌نشده", markAll: "همه رو خونده کن",
       reset: "پاک کردن نشان‌های این ترد", markRead: "خوندمش", read: "خونده شده", markUnread: "خونده‌نشده",
       expand: "باز کردن", collapse: "جمع کردن",
@@ -1461,6 +1463,7 @@
       expandedByThread.clear();
     }
     applyRootFlags();
+    globalThis.T3DioSidebar?.setEnabled(settings.sidebarStatus);
     const typography = globalThis.T3DioTypography;
     if (settings.persianTypography) typography?.enable?.();
     else typography?.disable?.();

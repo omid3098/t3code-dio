@@ -1067,6 +1067,9 @@ test("Dio Mode has one trigger, keyboard popover, rail actions, fallback and thr
   assert.equal(h.doc.activeElement, find("dimRead"));
   h.fireKeyDown({ key: "Tab", target: h.doc.activeElement });
   assert.equal(h.doc.activeElement, find("collapseRead"));
+  assert.equal(find("sidebarStatus").getAttribute("aria-checked"), "true");
+  find("sidebarStatus").dispatch("click");
+  assert.equal(api.getSnapshotState().settings.sidebarStatus, false);
   h.fireKeyDown({ key: "Escape" });
   assert.equal(popover.hidden, true);
   assert.equal(h.doc.activeElement, trigger);
@@ -1354,7 +1357,7 @@ test("desktop syncs owned settings and read keys from another window", async () 
   const find = id => h.doc.querySelector(`[data-t3focus-control="${id}"]`);
   assert.equal(find("header-controls").parentElement, h.headerRow);
   assert.equal(find("settings-heading").textContent, "Dio Mode");
-  assert.equal(find("popover").querySelectorAll('[role="switch"]').length, 5);
+  assert.equal(find("popover").querySelectorAll('[role="switch"]').length, 6);
   assert.equal(find("typography-divider").nextElementSibling, find("persianTypography"));
   assert.equal(find("unread-pill").textContent, "2");
   assert.equal(h.msg2.querySelector('[data-t3focus-control="read-btn"]').parentElement,

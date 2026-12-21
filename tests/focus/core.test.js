@@ -240,9 +240,11 @@ test("rail and collapseRead default on and normalize old settings without changi
     dimRead: false,
     collapseRead: true,
     showRailCard: true,
+    sidebarStatus: true,
     persianTypography: true,
   });
   assert.equal(Core.normalizeSettings({ showRailCard: false }).showRailCard, false);
+  assert.equal(Core.normalizeSettings({ sidebarStatus: false }).sidebarStatus, false);
   assert.equal(Core.normalizeSettings({ collapseRead: false }).collapseRead, false);
   assert.equal(Core.normalizeSettings({ persianTypography: false }).persianTypography, false);
   assert.equal(Core.getThreadReadStorageKey("local/dio"), "t3f:read:local/dio");
