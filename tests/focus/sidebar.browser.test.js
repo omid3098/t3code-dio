@@ -5,7 +5,7 @@ const { source } = require("./runtime-fixture.cjs");
 
 const row = (id, label, variant = "card", extra = "") => `
   <li data-thread-item><div data-sidebar-row="local:${id}" data-testid="sidebar-row-${variant}" id="${id}"
-      aria-label="بررسی طرح Client, ${label}, Library" class="${label === "Working" ? "opacity-70" : ""}" tabindex="0">
+      aria-label="بررسی طرح Client, ${label}, Library" class="${["Working", "Waiting"].includes(label) ? "opacity-70" : ""}" tabindex="0">
     <span data-slot="project-monogram">VA</span><span class="text-start" dir="rtl">بررسی طرح Client</span>
     ${extra}<span class="relative ml-auto shrink-0"><span class="tabular-nums text-secondary-label">${label === "4h" ? label :
       '<span><svg></svg>' + (variant === "outline" ? "" : label) +
@@ -76,27 +76,38 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
   await update("background.querySelector('[role=img]').remove()");
   assert.equal(await evaluate("chip('background').title"), "Standby");
   await update(`background.insertAdjacentHTML("afterbegin", '<span role="img" aria-label="2 subagents running">2</span>')`);
-  assert.equal(await evaluate("getComputedStyle(activeWork).opacity"), "1");
   assert.equal(await evaluate("chip('activeWork').lastChild.innerText"), "8m");
   await t.test("only working threads sweep and the ring stays still", async () => {
-    assert.match(await evaluate("getComputedStyle(chip('activeWork')).boxShadow"), /1px inset/);
-    assert.equal(await evaluate("getComputedStyle(chip('activeWork').firstChild).animationName"), "none");
-    assert.deepEqual(await evaluate(`[line(activeWork).height, line(activeWork).bottom, line(activeWork).pointerEvents,
-      line(activeWork).animationDuration, line(activeWork).animationIterationCount]`), ["2px","3px","none","5.6s","infinite"]);
-    assert.match(await evaluate("line(activeWork).backgroundImage"), /linear-gradient/);
+    for (const [id, delay] of [["activeWork", "0s"], ["background", "-1.4s"]]) {
+      assert.deepEqual(await evaluate(`(()=>{
+        const row = document.getElementById("${id}"), badge = chip("${id}");
+        const style = getComputedStyle(badge), title = getComputedStyle(row.querySelector(".text-start"));
+        return [style.paddingLeft, style.color, style.backgroundColor, style.boxShadow, style.fontWeight,
+          getComputedStyle(badge.firstChild).animationName, getComputedStyle(row).opacity, title.fontWeight, title.opacity];
+      })()`), ["6px","rgb(15, 71, 132)","rgb(223, 237, 255)","rgb(146, 184, 226) 0px 0px 0px 1px inset",
+        "550","none","1","500","0.9"], id);
+      assert.deepEqual(await evaluate(`(()=>{
+        const sweep = line(document.getElementById("${id}"));
+        return [sweep.height, sweep.bottom, sweep.pointerEvents, sweep.animationDuration,
+          sweep.animationIterationCount, sweep.animationDelay];
+      })()`), ["2px","3px","none","5.6s","infinite",delay], id);
+      assert.match(await evaluate(`line(document.getElementById("${id}")).backgroundImage`), /linear-gradient/);
+      assert.deepEqual(await evaluate(`(()=>{
+        const row = document.getElementById("${id}");
+        const sweep = row.getAnimations({subtree:true}).find(a=>a.animationName===line(row).animationName);
+        const { delay, duration } = sweep.effect.getComputedTiming();
+        sweep.pause();
+        return [0, .34, .68, .95].map(fraction=>{
+          sweep.currentTime = delay + (1 + fraction) * duration;
+          return Math.round(parseFloat(line(row).backgroundPositionX));
+        });
+      })()`), [100,50,0,0], id);
+    }
     assert.deepEqual(await evaluate(`(()=>{
-      const sweep = activeWork.getAnimations({subtree:true}).find(a=>a.animationName===line(activeWork).animationName);
-      sweep.pause();
-      return [0, .34, .68, .95].map(fraction=>{
-        sweep.currentTime = fraction * 5600;
-        return Math.round(parseFloat(line(activeWork).backgroundPositionX));
-      });
-    })()`), [100,50,0,0]);
-    assert.ok(await evaluate(`["background","standby"].every(id=>{
-      const s=getComputedStyle(chip(id));
-      return line(document.getElementById(id)).content==="none" && s.paddingLeft==="0px" &&
-        s.backgroundColor==="rgba(0, 0, 0, 0)" && s.boxShadow==="none";
-    })`));
+      const style = getComputedStyle(chip("standby"));
+      return [line(standby).content, line(standby).animationName, style.paddingLeft, style.backgroundColor,
+        style.boxShadow, style.fontWeight, style.color];
+    })()`), ["none","none","0px","rgba(0, 0, 0, 0)","none","500","rgb(38, 78, 118)"]);
     await update("activeWork.querySelector('.tabular-nums').firstChild.childNodes[1].data='Done'");
     assert.equal(await evaluate("line(activeWork).content"), "none");
     await update("activeWork.querySelector('.tabular-nums').firstChild.childNodes[1].data='Working'");
@@ -111,8 +122,13 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
   });
   await cdp("Emulation.setEmulatedMedia", { features: [{name:"prefers-reduced-motion",value:"reduce"}] });
   await update("document.documentElement.classList.add('dark')");
-  assert.deepEqual(await evaluate(`[line(activeWork).animationName, line(activeWork).backgroundImage,
-    line(activeWork).backgroundColor, line(activeWork).height]`), ["none","none","rgba(126, 190, 255, 0.22)","2px"]);
+  const staticSweep = ["none","none","rgba(126, 190, 255, 0.22)","2px"];
+  assert.deepEqual(await evaluate(`[activeWork, background].map(row=>{
+    const sweep = line(row);
+    return [sweep.animationName, sweep.backgroundImage, sweep.backgroundColor, sweep.height];
+  })`), [staticSweep, staticSweep]);
+  assert.equal(await evaluate("line(standby).content"), "none");
+  await cdp("Emulation.setEmulatedMedia", { features: [{name:"prefers-reduced-motion",value:"no-preference"}] });
   await hover(16);
   assert.equal(await evaluate("chip('activeWork').lastChild.offsetWidth"), 0);
   await update("document.querySelector('aside').style.width='285px'");
@@ -137,6 +153,10 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
   assert.equal(await evaluate("chip('groupRow')"), null);
   await update(`localStorage.setItem("t3code:ui-state:v1",JSON.stringify({threadLastVisitedAtById:{"local:done":"2026-01-03T00:00:00Z"}}));group.ariaExpanded='false'`);
   assert.equal(await evaluate("chip('groupRow').title"), "Working");
+  assert.equal(await evaluate("line(groupRow).content"), "none");
+  await update("group.ariaExpanded='true'; root.current.child.memoizedProps.outline.members[0].blockedOnThreadWait=true");
+  await update("group.ariaExpanded='false'");
+  assert.equal(await evaluate("chip('groupRow').title"), "Background");
   assert.equal(await evaluate("line(groupRow).content"), "none");
   await hover(420);
   await update("historyRow.classList.add('bg-sidebar-row-selected')");

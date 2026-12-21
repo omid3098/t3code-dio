@@ -4,7 +4,7 @@
   container: dio-row / inline-size;
 }
 
-div[data-t3dio-status="running"].opacity-70 {
+div:is([data-t3dio-status="running"],[data-t3dio-status="background"]).opacity-70 {
   opacity: 1;
 }
 
@@ -17,16 +17,16 @@ div[data-t3dio-status="running"].opacity-70 {
 [data-t3dio-status="attention"] span.text-start { font-weight: 700; }
 [data-t3dio-status="done"] span.text-start { font-weight: 650; }
 
-:is([data-t3dio-status="idle"],[data-t3dio-status="background"],[data-t3dio-status="standby"]) span.text-start {
+:is([data-t3dio-status="idle"],[data-t3dio-status="standby"]) span.text-start {
   font-weight: 400;
 }
 
-[data-t3dio-status="running"] {
+:is([data-t3dio-status="running"],[data-t3dio-status="background"]) {
   --dio-title-opacity: .9;
   --dio-glyph-opacity: .8;
 }
 
-:is([data-t3dio-status="background"],[data-t3dio-status="standby"]) {
+[data-t3dio-status="standby"] {
   --dio-title-opacity: .84;
   --dio-glyph-opacity: .78;
 }
@@ -120,7 +120,7 @@ html.dark [data-t3dio-indicator] {
 }
 
 :is([data-t3dio-indicator="attention"],[data-t3dio-indicator="done"],[data-t3dio-indicator="running"],
-  [data-t3dio-indicator="woke"],[data-t3dio-indicator="failed"],[data-t3dio-indicator="limited"]) {
+  [data-t3dio-indicator="background"],[data-t3dio-indicator="woke"],[data-t3dio-indicator="failed"],[data-t3dio-indicator="limited"]) {
   padding: 0 6px;
 }
 
@@ -138,13 +138,13 @@ html.dark [data-t3dio-indicator] {
 
 [data-t3dio-indicator="done"] > svg { stroke-width: 3; }
 
-[data-t3dio-indicator="running"] {
+:is([data-t3dio-indicator="running"],[data-t3dio-indicator="background"]) {
   color: light-dark(#0f4784, #bddfff);
   background: light-dark(#dfedff, #1e4269);
   box-shadow: inset 0 0 0 1px light-dark(#92b8e2, #4978a7);
 }
 
-:is([data-t3dio-indicator="background"],[data-t3dio-indicator="standby"]) {
+[data-t3dio-indicator="standby"] {
   font-weight: 500;
   color: light-dark(#264e76, #b2ceea);
 }
@@ -177,7 +177,7 @@ html.dark [data-t3dio-indicator] {
 }
 
 /* Only thread rows move. Collapsed groups use the same chip on a button. */
-div[data-t3dio-status="running"]::after {
+div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
   --dio-sweep-rgb: 31 102 192;
   --dio-sweep-shoulder: .14;
   --dio-sweep-peak: .34;
@@ -198,16 +198,22 @@ div[data-t3dio-status="running"]::after {
   animation: t3dio-sweep 5.6s linear infinite;
 }
 
-html.dark div[data-t3dio-status="running"]::after {
+html.dark div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
   --dio-sweep-rgb: 126 190 255;
   --dio-sweep-shoulder: .18;
   --dio-sweep-peak: .42;
   --dio-sweep-static: .22;
 }
 
-li[data-thread-item]:nth-of-type(4n+2) > div[data-t3dio-status="running"]::after { animation-delay: -1.4s; }
-li[data-thread-item]:nth-of-type(4n+3) > div[data-t3dio-status="running"]::after { animation-delay: -2.8s; }
-li[data-thread-item]:nth-of-type(4n) > div[data-t3dio-status="running"]::after { animation-delay: -4.2s; }
+li[data-thread-item]:nth-of-type(4n+2) > div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
+  animation-delay: -1.4s;
+}
+li[data-thread-item]:nth-of-type(4n+3) > div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
+  animation-delay: -2.8s;
+}
+li[data-thread-item]:nth-of-type(4n) > div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
+  animation-delay: -4.2s;
+}
 
 @keyframes t3dio-sweep {
   0% { background-position: 100% 50%; }
@@ -215,7 +221,7 @@ li[data-thread-item]:nth-of-type(4n) > div[data-t3dio-status="running"]::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  div[data-t3dio-status="running"]::after {
+  div:is([data-t3dio-status="running"],[data-t3dio-status="background"])::after {
     animation: none;
     background: rgb(var(--dio-sweep-rgb) / var(--dio-sweep-static));
   }
