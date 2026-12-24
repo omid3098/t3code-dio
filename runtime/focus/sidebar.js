@@ -6,6 +6,7 @@
   const TARGET = ROW + "," + GROUP;
   const MARK = "[data-t3dio-status]";
   const INDICATOR = "[data-t3dio-indicator]";
+  const STATUS_SLOT = "span.relative.shrink-0 > span.tabular-nums";
   const attention = ["approval", "input", "action", "request"];
   const running = ["working", "preparing", "goal"];
   const labels = {
@@ -111,10 +112,10 @@
   }
 
   function timeSlot(row) {
-    const right = row.querySelector("span.relative.ml-auto.shrink-0 > span.tabular-nums");
+    const right = row.querySelector(STATUS_SLOT);
     if (right && (right.textContent.trim() || right.querySelector("svg"))) return right;
     // Custom layouts can leave an empty slot beside the actions and move time to another line.
-    return row.querySelector("span.tabular-nums.truncate:not(.relative.ml-auto.shrink-0 *, [data-t3dio-ui] *)") ?? right;
+    return row.querySelector(`span.tabular-nums.truncate:not(${STATUS_SLOT}, [data-t3dio-ui] *)`) ?? right;
   }
 
   function clear(row) {

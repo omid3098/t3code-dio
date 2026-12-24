@@ -3,13 +3,13 @@ const assert = require("node:assert/strict");
 const { loadExtensionPage } = require("./browser-fixture.cjs");
 const { source } = require("./runtime-fixture.cjs");
 
-const row = (id, label, variant = "card", extra = "") => `
+const row = (id, label, variant = "card", extra = "", title = "بررسی طرح Client") => `
   <li data-thread-item><div data-sidebar-row="local:${id}" data-testid="sidebar-row-${variant}" id="${id}"
-      aria-label="بررسی طرح Client, ${label}, Library" class="${["Working", "Waiting"].includes(label) ? "opacity-70" : ""}" tabindex="0">
-    <span data-slot="project-monogram">VA</span><span class="text-start" dir="rtl">بررسی طرح Client</span>
-    ${extra}<span class="relative ml-auto shrink-0"><span class="tabular-nums text-secondary-label">${label === "4h" ? label :
+      aria-label="${[title, label, "Library"].filter(Boolean).join(", ")}" class="${["Working", "Waiting"].includes(label) ? "opacity-70" : ""}" tabindex="0">
+    <span data-slot="project-monogram">VA</span><span class="text-start" dir="auto">${title}</span>
+    ${extra}<span class="relative flex h-6 shrink-0 items-center justify-end ${variant === "outline" ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto"}"><span class="tabular-nums text-secondary-label">${!label || label === "4h" ? label :
       '<span><svg></svg>' + (variant === "outline" ? "" : label) +
-      (label === "Working" ? '<span aria-hidden="true">8m</span>' : "") + '</span>'}</span>
+      (label === "Working" && variant !== "outline" ? '<span aria-hidden="true">8m</span>' : "") + '</span>'}</span>
       <span class="actions"><button aria-expanded="false">Snooze</button><button>Settle</button></span>
     </span></div></li>`;
 
@@ -25,6 +25,13 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
     .actions, .menu { position:absolute; right:0; opacity:0 }
     li:hover .actions, li:hover .menu { opacity:1 }
     li:hover .tabular-nums, .opacity-70 { opacity:.7 }
+    @layer utilities {
+      [class~="-ml-2.5"] { margin-left:-10px }
+      :is([class~="*:not-empty:ml-2.5"] > *):not(:empty) { margin-left:10px }
+      [class~="-ml-2.5"] > .actions { margin-right:-8px }
+      li:is(:hover,:focus-within,:has([aria-expanded="true"])) [class~="-ml-2.5"] > .actions { position:static; opacity:1 }
+    }
+    [data-testid="sidebar-row-outline"] { padding-inline:10px; gap:10px }
     ${source("sidebar.css")}
     </style>
     <aside data-sidebar>
@@ -39,6 +46,11 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
       <li><button data-sidebar-row="group:active:design" id="groupRow" aria-expanded="false">
         <span class="truncate">Design review</span><span class="tabular-nums"><span class="sr-only">Working</span></span>
       </button><button class="menu" data-sidebar-action-for="group:active:design">…</button></li>
+      ${row("outlineDone", "Done", "outline", "", "Review the navigation component")}
+      ${row("outlineBackground", "Waiting", "outline", '<span role="img" aria-label="2 subagents running">2</span>')}
+      ${row("outlineWorking", "Working", "outline")}
+      ${row("outlineStandby", "Waiting", "outline", "", "Index the release artifacts")}
+      ${row("outlineIdle", "", "outline", "", "Previous mockups")}
     </aside>
     <script>
       const original = document.querySelector("aside").innerHTML;
@@ -138,6 +150,27 @@ test("sidebar in the Chrome isolated world keeps status through hover, menu and 
       buttons.getBoundingClientRect().right<=r.getBoundingClientRect().right &&
       r.offsetHeight===32 && badge.offsetHeight===20 && badge.offsetWidth>0;
   })()`);
+  await t.test("outline slots show icon-only statuses and fit beside their native actions", async () => {
+    assert.deepEqual(await evaluate(`[outlineDone, outlineBackground, outlineWorking, outlineStandby, outlineIdle].map(row=>
+      [row.dataset.t3dioStatus, chip(row.id)?.title ?? null, line(row).animationName])`), [
+      ["done","Done","none"], ["background","Background","t3dio-sweep"], ["running","Working","t3dio-sweep"],
+      ["standby","Standby","none"], ["idle",null,"none"],
+    ]);
+    assert.match(await evaluate("outlineBackground.ariaLabel"), /, Background, Library$/);
+    assert.match(await evaluate("outlineStandby.ariaLabel"), /, Standby, Library$/);
+    assert.equal(await evaluate("getComputedStyle(outlineIdle.querySelector('.tabular-nums')).marginLeft"), "0px");
+
+    await hover(await evaluate("outlineDone.getBoundingClientRect().top + 8"));
+    assert.ok(await fits("outlineDone"));
+    assert.equal(await evaluate("chip('outlineDone').lastChild.offsetWidth"), 0);
+    await hover(420);
+    await update("outlineBackground.focus()");
+    assert.ok(await fits("outlineBackground"));
+    await update("outlineBackground.blur();outlineBackground.querySelector('button').ariaExpanded='true'");
+    assert.ok(await fits("outlineBackground"));
+    assert.equal(await evaluate(`getComputedStyle(outlineBackground.querySelector('.actions')).marginLeft`), "4px");
+    await update("outlineBackground.querySelector('button').ariaExpanded='false'");
+  });
   await hover(48);
   assert.ok(await fits("approval"));
   assert.equal(await evaluate("chip('approval').lastChild.offsetWidth"), 0);

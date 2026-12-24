@@ -232,15 +232,15 @@ li[data-thread-item]:nth-of-type(4n) > div:is([data-t3dio-status="running"],[dat
   display: none;
 }
 
-div[data-t3dio-status]:is(:hover,:focus-within) .relative.ml-auto > [data-t3dio-indicator] + span + :is(span,button),
-div[data-t3dio-status] .relative.ml-auto > [data-t3dio-indicator] + span + :is(.opacity-100,:has([aria-expanded="true"])) {
+div[data-t3dio-status]:is(:hover,:focus-within) span.relative.shrink-0 > [data-t3dio-indicator] + span + :is(span,button),
+div[data-t3dio-status] span.relative.shrink-0 > [data-t3dio-indicator] + span + :is(.opacity-100,:has([aria-expanded="true"])) {
   position: static;
   opacity: 1;
   pointer-events: auto;
   margin-inline-start: 4px;
 }
 
-div[data-t3dio-status] .relative.ml-auto > [data-t3dio-indicator] + span + :is(span,button) {
+div[data-t3dio-status] span.relative.shrink-0 > [data-t3dio-indicator] + span + :is(span,button) {
   transition: none;
 }
 
@@ -254,12 +254,12 @@ div[data-t3dio-status] .relative.ml-auto > [data-t3dio-indicator] + span + :is(s
 /* Fit the title first. At narrower widths sacrifice elapsed time, then
    the label while the actions share this line. */
 @container dio-row (width < 340px) {
-  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) .relative.ml-auto .t3dio-elapsed {
+  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) span.relative.shrink-0 > [data-t3dio-indicator] > .t3dio-elapsed {
     display: none;
   }
 }
 @container dio-row (width < 310px) {
-  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) .relative.ml-auto > [data-t3dio-indicator] > span,
+  div[data-t3dio-status]:is(:hover,:focus-within,:has([aria-expanded="true"])) span.relative.shrink-0 > [data-t3dio-indicator] > span,
   span:has(> .opacity-100) > [data-t3dio-indicator] > span { display: none; }
 }
 @container dio-row (width < 245px) {
