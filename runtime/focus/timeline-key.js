@@ -62,12 +62,28 @@
     return state.threadStatus(props.thread, localVisits(), props.wokeAt);
   }
 
-  // Only the status crosses worlds. Never expose thread objects or visit history.
+  function getSidebarGroupSummary(row) {
+    const state = globalThis.T3DioSidebarState;
+    if (!state?.summarizeGroup || !row?.matches?.('button[data-sidebar-row^="group:"][aria-expanded="false"]')) return null;
+    if (/^group:(?:snoozed|settled):/.test(row.dataset?.sidebarRow) ||
+        row.closest?.('[data-sidebar-section="snoozed"],[data-sidebar-section="settled"]')) return null;
+    const { outline } = committedProps(row, props => Array.isArray(props?.outline?.members)) ?? {};
+    return outline?.members?.length ? state.summarizeGroup(outline.members, localVisits()) : null;
+  }
+
+  // Only statuses and aggregate group summaries cross worlds. Never expose thread objects or visit history.
   globalThis.T3DioSidebarStatus = getSidebarStatus;
   document.addEventListener("t3dio:request-sidebar-status", ({ target }) => {
     if (!target.matches?.("[data-sidebar-row]")) return;
     const status = getSidebarStatus(target);
     if (status) target.dispatchEvent(new CustomEvent("t3dio:sidebar-status", { detail: status }));
+  }, true);
+
+  globalThis.T3DioSidebarGroupSummary = getSidebarGroupSummary;
+  document.addEventListener("t3dio:request-sidebar-group", ({ target }) => {
+    if (!target?.matches?.('button[data-sidebar-row^="group:"][aria-expanded="false"]')) return;
+    const summary = getSidebarGroupSummary(target);
+    if (summary) target.dispatchEvent(new CustomEvent("t3dio:sidebar-group", { detail: JSON.stringify(summary) }));
   }, true);
 
   globalThis.T3FocusTimelineKey = getRenderedTimelineKey;

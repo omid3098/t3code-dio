@@ -1,10 +1,38 @@
 (function () {
   "use strict";
 
-  const priority = {
-    idle: 0, standby: 1, background: 2, working: 3, goal: 3, preparing: 3,
-    connecting: 4, reconnecting: 4, offline: 4, limited: 5, failed: 6, woke: 7, done: 8,
-    approval: 9, input: 9, action: 9, request: 9,
+  const BUCKET_ORDER = [
+    "attention", "failed", "limited", "done", "running", "woke", "connection", "standby", "idle",
+  ];
+  const LEAF_ORDER = [
+    "approval", "input", "action", "request",
+    "failed",
+    "limited",
+    "done",
+    "working", "goal", "preparing", "background",
+    "woke",
+    "offline", "reconnecting", "connecting",
+    "standby",
+    "idle",
+  ];
+  const LEAF_TO_BUCKET = {
+    approval: "attention",
+    input: "attention",
+    action: "attention",
+    request: "attention",
+    failed: "failed",
+    limited: "limited",
+    done: "done",
+    working: "running",
+    goal: "running",
+    preparing: "running",
+    background: "running",
+    woke: "woke",
+    offline: "connection",
+    reconnecting: "connection",
+    connecting: "connection",
+    standby: "standby",
+    idle: "idle",
   };
 
   function threadStatus(thread, visits = {}, wokeAt = thread.wokeAt) {
@@ -48,16 +76,35 @@
     return "idle";
   }
 
-  function groupStatus(members, visits) {
-    let best = "idle";
-    for (const member of members) {
-      const status = threadStatus(member, visits);
-      if (priority[status] > priority[best]) best = status;
+  function summarizeGroup(members, visits = {}) {
+    if (!Array.isArray(members) || members.length === 0) {
+      return { total: 0, status: "idle", counts: {}, leaves: {} };
     }
-    return best;
+    const rawBuckets = Object.create(null);
+    const rawLeaves = Object.create(null);
+    for (const member of members) {
+      const leaf = threadStatus(member, visits);
+      const bucket = LEAF_TO_BUCKET[leaf] ?? "idle";
+      rawLeaves[leaf] = (rawLeaves[leaf] ?? 0) + 1;
+      rawBuckets[bucket] = (rawBuckets[bucket] ?? 0) + 1;
+    }
+    const counts = {};
+    for (const bucket of BUCKET_ORDER) {
+      if (rawBuckets[bucket]) counts[bucket] = rawBuckets[bucket];
+    }
+    const leaves = {};
+    for (const leaf of LEAF_ORDER) {
+      if (rawLeaves[leaf]) leaves[leaf] = rawLeaves[leaf];
+    }
+    const status = Object.keys(counts)[0] ?? "idle";
+    return { total: members.length, status, counts, leaves };
   }
 
-  const api = { threadStatus, groupStatus };
+  function groupStatus(members, visits) {
+    return Object.keys(summarizeGroup(members, visits).leaves)[0] ?? "idle";
+  }
+
+  const api = { threadStatus, groupStatus, summarizeGroup };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else globalThis.T3DioSidebarState = api;
 })();

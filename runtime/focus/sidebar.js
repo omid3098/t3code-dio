@@ -7,6 +7,25 @@
   const MARK = "[data-t3dio-status]";
   const INDICATOR = "[data-t3dio-indicator]";
   const STATUS_SLOT = "span.relative.shrink-0 > span.tabular-nums";
+  const BUCKET_ORDER = [
+    "attention", "failed", "limited", "done", "running", "woke", "connection", "standby", "idle",
+  ];
+  const SALIENT_BUCKETS = [
+    "attention", "failed", "limited", "done", "running", "woke", "connection",
+  ];
+  const LEAF_ORDER = [
+    "approval", "input", "action", "request",
+    "failed",
+    "limited",
+    "done",
+    "working", "goal", "preparing", "background",
+    "woke",
+    "offline", "reconnecting", "connecting",
+    "standby",
+    "idle",
+  ];
+  const BUCKET_SET = new Set(BUCKET_ORDER);
+  const LEAF_SET = new Set(LEAF_ORDER);
   const attention = ["approval", "input", "action", "request"];
   const running = ["working", "preparing", "goal"];
   const labels = {
@@ -19,6 +38,7 @@
   const names = new Map(Object.entries(labels).map(([key, label]) => [label, key]));
   names.set("Waiting", "standby");
   const rowLabels = new WeakMap();
+  const groupKeys = new WeakMap();
 
   const icons = {
     attention: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2M8 5v3.5M8 11v.1",
@@ -41,6 +61,16 @@
     return node;
   }
 
+  function iconSvg(kind) {
+    const svg = element("svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = element("path");
+    path.setAttribute("d", icons[kind] ?? icons.connection);
+    svg.append(path);
+    return svg;
+  }
+
   function indicator(status, kind) {
     const chip = element("span");
     chip.dataset.t3dioIndicator = kind;
@@ -48,16 +78,98 @@
     chip.title = labels[status];
     chip.setAttribute("role", "img");
     chip.setAttribute("aria-label", labels[status]);
-    const svg = element("svg");
-    svg.setAttribute("viewBox", "0 0 16 16");
-    svg.setAttribute("aria-hidden", "true");
-    const path = element("path");
-    path.setAttribute("d", icons[kind] ?? icons.connection);
-    svg.append(path);
     const label = element("span");
     label.textContent = kind === "attention" ? "Needs you" : labels[status];
-    chip.append(svg, label);
+    chip.append(iconSvg(kind), label);
     return chip;
+  }
+
+  function groupPill(kind, slotNum, text, { solo = false, withPlus = false } = {}) {
+    const pill = element("span");
+    pill.dataset.t3dioPill = kind;
+    pill.dataset.t3dioSlot = slotNum;
+    pill.setAttribute("aria-hidden", "true");
+    const value = element("span");
+    value.className = solo ? "t3dio-pill-label" : "t3dio-pill-count";
+    value.textContent = text;
+    pill.append(iconSvg(kind), value);
+    if (withPlus) {
+      const plus = element("span");
+      plus.className = "t3dio-pill-plus";
+      plus.textContent = "+";
+      pill.append(plus);
+    }
+    return pill;
+  }
+
+  function overflowPill(kind, count) {
+    const pill = element("span");
+    pill.dataset.t3dioPill = "overflow";
+    pill.dataset.t3dioOverflow = kind;
+    pill.setAttribute("aria-hidden", "true");
+    pill.textContent = "+" + count;
+    return pill;
+  }
+
+  function sanitizeCounts(raw, order, allow) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    for (const key of Object.keys(raw)) {
+      if (!allow.has(key)) return null;
+      const value = raw[key];
+      if (!Number.isSafeInteger(value) || value <= 0) return null;
+    }
+    const clean = {};
+    for (const key of order) {
+      if (Object.hasOwn(raw, key)) clean[key] = raw[key];
+    }
+    return clean;
+  }
+
+  function leafBucket(leaf) {
+    if (attention.includes(leaf)) return "attention";
+    if (running.includes(leaf) || leaf === "background") return "running";
+    if (leaf === "offline" || leaf === "reconnecting" || leaf === "connecting") return "connection";
+    return leaf;
+  }
+
+  function sanitizeGroupSummary(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (!Number.isSafeInteger(raw.total) || raw.total < 0) return null;
+    if (typeof raw.status !== "string" || !BUCKET_SET.has(raw.status)) return null;
+    const counts = sanitizeCounts(raw.counts, BUCKET_ORDER, BUCKET_SET);
+    const leaves = sanitizeCounts(raw.leaves, LEAF_ORDER, LEAF_SET);
+    if (!counts || !leaves) return null;
+    const derived = {};
+    let totalFromLeaves = 0;
+    for (const [leaf, n] of Object.entries(leaves)) {
+      const bucket = leafBucket(leaf);
+      derived[bucket] = (derived[bucket] ?? 0) + n;
+      totalFromLeaves += n;
+    }
+    if (totalFromLeaves !== raw.total) return null;
+    const countKeys = Object.keys(counts);
+    if (countKeys.length !== Object.keys(derived).length) return null;
+    for (const key of countKeys) {
+      if (counts[key] !== derived[key]) return null;
+    }
+    if ((countKeys[0] ?? "idle") !== raw.status) return null;
+    return { total: raw.total, status: raw.status, counts, leaves };
+  }
+
+  function readGroupSummary(row) {
+    let raw;
+    if (typeof globalThis.T3DioSidebarGroupSummary === "function") {
+      raw = globalThis.T3DioSidebarGroupSummary(row);
+    } else {
+      const receive = event => { raw = event.detail; };
+      row.addEventListener("t3dio:sidebar-group", receive);
+      row.dispatchEvent(new CustomEvent("t3dio:request-sidebar-group"));
+      row.removeEventListener("t3dio:sidebar-group", receive);
+      if (typeof raw === "string") {
+        try { raw = JSON.parse(raw); } catch { return null; }
+      }
+    }
+    return sanitizeGroupSummary(raw);
   }
 
   function readStatus(row) {
@@ -120,8 +232,87 @@
 
   function clear(row) {
     syncLabel(row);
-    row.removeAttribute("data-t3dio-status");
+    groupKeys.delete(row);
+    if (row.hasAttribute("data-t3dio-status")) row.removeAttribute("data-t3dio-status");
     row.querySelector(INDICATOR)?.remove();
+  }
+
+  function refreshGroup(row, slot, summary) {
+    if (summary.total === 0 || summary.status === "idle") return clear(row);
+    const salient = SALIENT_BUCKETS.filter(bucket => summary.counts[bucket] > 0);
+    if (!salient.length && !summary.counts.standby) return clear(row);
+
+    const pureBackground = salient.length === 1 && salient[0] === "running" &&
+      summary.leaves.background === summary.counts.running;
+    const expectedStatus = !salient.length ? "standby" : pureBackground ? "background" : salient[0];
+    const summaryKey = JSON.stringify(summary);
+    const existing = row.querySelector(INDICATOR);
+    if (existing?.dataset.t3dioIndicator === "group" &&
+        existing.nextElementSibling === slot &&
+        row.dataset.t3dioStatus === expectedStatus &&
+        groupKeys.get(row) === summaryKey) return;
+
+    const solo = summary.total === 1 && salient.length <= 1;
+    const bucketsAttr = salient.length <= 1 ? "1" : salient.length === 2 ? "2" : salient.length === 3 ? "3" : "4+";
+    const parts = [];
+    for (const leaf of LEAF_ORDER) {
+      const count = summary.leaves[leaf];
+      if (count) parts.push(count + " " + (leaf === "idle" ? "Idle" : labels[leaf]));
+    }
+    const totalText = summary.total + (summary.total === 1 ? " thread" : " threads");
+
+    const wrapper = element("span");
+    wrapper.dataset.t3dioIndicator = "group";
+    wrapper.dataset.t3dioBuckets = bucketsAttr;
+    wrapper.dataset.t3dioTotal = solo ? "1" : "many";
+    wrapper.dir = "ltr";
+    wrapper.title = parts.join(" \u00b7 ") + " (" + totalText + ")";
+
+    if (solo) {
+      const onlyLeaf = LEAF_ORDER.find(leaf => leaf !== "idle" && summary.leaves[leaf] > 0);
+      const soloText = salient[0] === "attention" ? "Needs you" : (labels[onlyLeaf] ?? labels[expectedStatus] ?? "");
+      wrapper.append(groupPill(expectedStatus, "1", soloText, { solo: true }));
+    } else if (salient.length <= 1) {
+      const bucket = salient[0] ?? "standby";
+      wrapper.append(groupPill(expectedStatus, "1", String(summary.counts[bucket])));
+    } else if (salient.length === 2) {
+      const [b1, b2] = salient;
+      wrapper.append(
+        groupPill(b1, "1", String(summary.counts[b1]), { withPlus: true }),
+        groupPill(b2, "2", String(summary.counts[b2])),
+      );
+    } else if (salient.length === 3) {
+      const [b1, b2, b3] = salient;
+      const c2 = summary.counts[b2];
+      const c3 = summary.counts[b3];
+      wrapper.append(
+        groupPill(b1, "1", String(summary.counts[b1]), { withPlus: true }),
+        groupPill(b2, "2", String(c2)),
+        groupPill(b3, "3", String(c3)),
+        overflowPill("after-1", c2 + c3),
+      );
+    } else {
+      const [b1, b2] = salient;
+      let remAfter2 = 0;
+      for (let i = 2; i < salient.length; i++) remAfter2 += summary.counts[salient[i]];
+      const remAfter1 = summary.counts[b2] + remAfter2;
+      wrapper.append(
+        groupPill(b1, "1", String(summary.counts[b1]), { withPlus: true }),
+        groupPill(b2, "2", String(summary.counts[b2])),
+        overflowPill("after-2", remAfter2),
+        overflowPill("after-1", remAfter1),
+      );
+    }
+
+    const srOnly = element("span");
+    srOnly.className = "t3dio-sr-only";
+    srOnly.textContent = parts.join(", ") + ", " + totalText;
+    wrapper.append(srOnly);
+
+    existing?.remove();
+    if (row.dataset.t3dioStatus !== expectedStatus) row.dataset.t3dioStatus = expectedStatus;
+    slot.before(wrapper);
+    groupKeys.set(row, summaryKey);
   }
 
   function refresh(row) {
@@ -131,6 +322,12 @@
     if (!row.matches(TARGET) || (group && row.ariaExpanded !== "false")) return clear(row);
     const slot = group ? row.querySelector(":scope > span.tabular-nums:last-child") : timeSlot(row);
     if (!slot) return clear(row);
+
+    if (group) {
+      const summary = readGroupSummary(row);
+      if (summary) return refreshGroup(row, slot, summary);
+      groupKeys.delete(row);
+    }
 
     let status = "idle";
     if (!group && !slot.querySelector("svg")) {
@@ -149,7 +346,7 @@
     if (!group) syncLabel(row, status);
     let chip = row.querySelector(INDICATOR);
     if (row.dataset.t3dioStatus !== kind) row.dataset.t3dioStatus = kind;
-    if (chip && chip.title !== labels[status]) {
+    if (chip && (chip.dataset.t3dioIndicator === "group" || chip.title !== labels[status])) {
       chip.remove();
       chip = null;
     }
@@ -180,8 +377,21 @@
     });
   }
 
+  function isDioUiOnly(record) {
+    if (record.type !== "childList") return false;
+    if (!record.addedNodes.length && !record.removedNodes.length) return false;
+    for (const node of record.addedNodes) {
+      if (node.nodeType !== 1 || !node.hasAttribute("data-t3dio-ui")) return false;
+    }
+    for (const node of record.removedNodes) {
+      if (node.nodeType !== 1 || !node.hasAttribute("data-t3dio-ui")) return false;
+    }
+    return true;
+  }
+
   function observe(records) {
     for (const record of records) {
+      if (isDioUiOnly(record)) continue;
       const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (!target || target.closest("[data-t3dio-ui]")) continue;
       const row = target.closest(TARGET + "," + MARK);
@@ -204,6 +414,7 @@
       frame = null;
       dirty.clear();
       document.querySelectorAll(MARK).forEach(clear);
+      document.querySelectorAll(GROUP).forEach(row => groupKeys.delete(row));
       return;
     }
     document.querySelectorAll(TARGET).forEach(refresh);
@@ -215,7 +426,7 @@
     });
     // A group member or a waiting thread can change without a native DOM mutation.
     timer = setInterval(() => {
-      if (!document.hidden) document.querySelectorAll(GROUP + '[aria-expanded="false"],[data-t3dio-status="standby"],[data-t3dio-status="background"]').forEach(schedule);
+      if (!document.hidden) document.querySelectorAll(GROUP + '[aria-expanded="false"]:not([data-sidebar-row^="group:snoozed:"],[data-sidebar-row^="group:settled:"]),[data-t3dio-status="standby"],[data-t3dio-status="background"]').forEach(schedule);
     }, 1500);
   }
 
